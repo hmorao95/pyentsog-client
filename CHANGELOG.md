@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-03
+
 ### Added
 
 - `EntsogClient` for the ENTSOG Transparency Platform API: reference data
@@ -37,4 +39,5 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/entsog-api/commits/main
+[Unreleased]: https://github.com/hmorao95/entsog-api/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/entsog-api/releases/tag/v0.1.0
