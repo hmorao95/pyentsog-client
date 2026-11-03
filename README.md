@@ -1,1 +1,368 @@
 # entsog-api
+
+[![CI](https://github.com/hmorao95/entsog-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/entsog-api/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
+[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+A small, typed Python wrapper for the
+[ENTSOG Transparency Platform](https://transparency.entsog.eu/), the European
+gas transmission data that TSOs publish under Regulation (EC) 715/2009.
+
+The platform's keyless REST API serves physical flows, nominations,
+renominations, allocations, firm and interruptible capacities, interruptions
+and gas quality by interconnection point and operator, daily flows summed by
+balancing zone, and the reference lists of operators, points, balancing zones
+and interconnections. This wrapper handles its habits for you:
+
+- Fetches point data (`operationaldatas`) and zone data (`aggregateddata`)
+  into typed `pandas` DataFrames, **one calendar month per request** (as
+  ENTSOG asks) and paging within each month.
+- Treats the API's "No result found" 404 as an empty result, pages correctly
+  although the server drops rows from pages after cutting them, and turns the
+  "query too heavy" HTML page into a short error.
+- Dates are inclusive **gas days** (06:00 to 06:00 CET) for both daily and
+  hourly data, although the API's `to` is inclusive for one and exclusive for
+  the other; times come back as UTC timestamps.
+- Lists operators, balancing zones, connection points, interconnections and
+  operator point directions, with ready-made `pointDirection` keys, so the
+  cross-border points between two zones are one call away.
+- Reshapes to a tidy long shape with units, returns polars on request, exports
+  to CSV/Excel/Parquet/JSON and keeps a tidy CSV current with incremental
+  upserts (re-fetches a look-back window, appends new days, overwrites
+  revised values).
+- Reads any other endpoint (interruptions, urgent market messages, CMP data,
+  tariffs) with `query`.
+- Caches raw JSON answers on disk (24 h), throttles requests and retries
+  throttled or failed calls.
+
+No API key is needed.
+
+## Quickstart
+
+You need [git](https://git-scm.com/downloads) and
+[uv](https://docs.astral.sh/uv/) installed.
+
+```bash
+git clone https://github.com/hmorao95/entsog-api.git
+cd entsog-api
+uv sync
+
+# The cross-border points from Spain to France, with their point-direction keys
+uv run entsog-api interconnections --from-zone ES --to-zone FR
+
+# Daily physical flows Spain -> France at VIP Pirineos in 2024, saved to outputs/
+uv run entsog-api physical-flows --start 2024 --end 2024 --point-directions ES-TSO-0006ITP-00304exit --tidy --out pirineos.csv
+```
+
+A bare output filename is written into the repo's `outputs/` folder (its
+contents are gitignored). Pass a path with a directory to write elsewhere.
+
+The package is not on PyPI. It depends on
+[wrapkit](https://github.com/hmorao95/wrapkit), which is installed from GitHub
+by tag, so install it from a clone (as above) or from GitHub. The import name
+is `pyentsog`.
+
+## Usage from Python
+
+```python
+from pyentsog import EntsogClient
+
+client = EntsogClient()
+
+# Reference data
+client.balancing_zones()  # 48 zones; "ES" works for ES---------
+client.operators("ES")  # TSOs, storage and LNG operators, ...
+client.connection_points()  # interconnection points, LNG, storage, ...
+client.point_directions(point="ITP-00304")  # operator x point x direction
+pirineos = client.interconnections(from_zone="ES", to_zone="FR")
+
+# Point data; dates are inclusive gas days or periods (2024, 2024-Q2, 2024-06, a day)
+flows = client.physical_flows(
+    "2022", "2024", point_directions=pirineos["from_point_direction"]
+)
+hourly = client.physical_flows(
+    "2024-01", "2024-01", "ES-TSO-0006ITP-00304exit", period_type="hour"
+)
+caps = client.capacities(
+    "2024", point_directions="FR-TSO-0002ITP-00304entry", tidy=True
+)
+noms = client.operational_data(
+    ["Nomination", "Renomination"], "2024-06", operators="ES-TSO-0006"
+)
+
+# Zone data: daily flows by balancing zone, operator, direction and adjacent system
+spain = client.aggregated_data("2024", zones="ES", direction="exit", tidy=True)
+
+# Any other endpoint
+client.query(
+    "interruptions",
+    {"from": "2024-01-01", "to": "2024-01-31", "operatorKey": "ES-TSO-0006"},
+)
+
+# Export and incremental update (always the tidy shape)
+client.to_parquet(
+    "flows.parquet",
+    "operational",
+    indicators="Physical Flow",
+    start="2024",
+    points="ITP-00304",
+)
+client.update_csv(
+    "pirineos.csv",
+    "operational",
+    indicators="Physical Flow",
+    point_directions="ES-TSO-0006ITP-00304exit",
+    start="2015",
+)
+```
+
+Both operators at a cross-border point report it, one the exit and the other
+the entry, so pick one side (`from_point_direction` or `to_point_direction`)
+to avoid counting a flow twice. Indicator names are case-sensitive on the
+platform; these methods accept any capitalisation and fix it
+(`client.indicators()` lists them). A single string is one value; pass a
+list (or a DataFrame column) for several.
+
+## Data
+
+### Reference data
+
+| Method | Endpoint | What |
+|---|---|---|
+| `operators(country)` | `operators` | TSOs, storage, LNG, distribution and other operators, keyed `ES-TSO-0006` |
+| `balancing_zones()` | `balancingzones` | Balancing zones, keyed `ES---------`, `FR----------`, `DE-THE-----` |
+| `connection_points()` | `connectionpoints` | The main points on the platform's map (`ITP-`, `LNG-`, `UGS-`, `PRD-`, `DIS-`, `FNC-`, `VTP-`) |
+| `interconnections(...)` | `interconnections` | Exit system to entry system, per point and direction, with `from_point_direction` and `to_point_direction` |
+| `point_directions(operator, point, has_data)` | `operatorpointdirections` | Every operator, point and direction, sub-points included, with `point_direction` |
+| `indicators()` | (static) | The indicators, spelled as the API expects |
+
+They return the main columns in snake_case; `full=True` returns every field.
+Balancing-zone and country filters ignore case and the zone keys' trailing
+dashes (`"ES"`, `"FR"`, `"de-the"`).
+
+### Point data
+
+`operational_data(indicators, start, end, point_directions, points, operators, direction, period_type)`
+reads `operationaldatas`; `physical_flows(...)` and `capacities(...)` fix the
+indicators.
+
+| Group | Indicators |
+|---|---|
+| flow | `Physical Flow`, `Nomination`, `Renomination`, `Allocation` |
+| capacity | `Firm Technical`, `Firm Booked`, `Firm Available`, `Interruptible Total`, `Interruptible Booked`, `Interruptible Available` |
+| interruption | `Planned interruption of firm capacity`, `Unplanned interruption of firm capacity`, `Planned interruption of interruptible capacity`, `Actual interruption of interruptible capacity` |
+| quality | `GCV`, `Wobbe Index`, `Methane Content`, `Hydrogen Content`, `Oxygen Content` |
+| cmp | `Available through Oversubscription`, `Available through Surrender`, `Available through UIOLI long-term`, `Available through UIOLI short-term` |
+
+Energy comes in `kWh/d` (daily) or `kWh/h` (hourly) and calorific values in
+`kWh/Nm3`, as the operators report them. Filter as tightly as you can:
+ENTSOG stops any query after 60 seconds and recommends `point_directions`
+(`ES-TSO-0006ITP-00304exit`: operator, point and direction) over a bare
+point key.
+
+### Zone data
+
+`aggregated_data(start, end, zones, countries, operators, direction, adjacent_systems, indicators)`
+reads `aggregateddata`: daily sums by balancing zone, operator, direction and
+adjacent system, which is either the neighbouring zone
+(`TransmissionFR----------`) or `LNG Terminals`, `Storage`, `Production`,
+`Final Consumers`, `Distribution`, ... The indicators are `Physical Flow` (the
+default), `Nomination/Renomination` and `Allocation`. Spain's exports to
+France are `zones="ES", direction="exit", adjacent_systems="TransmissionFR----------"`.
+
+### Other endpoints
+
+`query(endpoint, params, max_rows)` reads any endpoint into a snake_case
+frame, paging automatically: `interruptions`, `urgentmarketmessages`,
+`cmpauctions`, `cmpunavailables`, `cmpunsuccessfulrequests`, `tariffsfulls`,
+`tariffssimulations`, `aggregateinterconnections`. Every field works as an
+equality filter (values are case-sensitive; several values are separated by
+commas).
+
+## Gas days and time zones
+
+The platform publishes gas days, which run from 06:00 to 06:00 Central
+European (summer) time. `start` and `end` name gas days, both inclusive;
+`end="2024"` runs through gas day 2024-12-31, and no `end` means today.
+
+The default frames carry `gas_day` (a date) plus `period_from` and
+`period_to` as UTC timestamps. In the tidy shape `date` is the gas day for
+daily data and the hour's start in UTC (timezone-naive) for hourly data.
+The API's `timezone` parameter is not used: the manual says only `WET`
+converts reliably, and `UTC` is accepted but ignored.
+
+## Cache
+
+Raw JSON answers are cached on disk and reused for `cache_ttl_hours` (24 by
+default). `cache_dir` chooses where:
+
+```python
+from pyentsog import DEFAULT_CACHE_DIR, EntsogClient
+
+EntsogClient()  # default: ~/.cache/pyentsog
+EntsogClient(cache_dir=DEFAULT_CACHE_DIR)  # the same, spelled out
+EntsogClient(cache_dir="my_cache")  # a directory of your choice
+EntsogClient(cache_dir=None)  # no on-disk cache
+```
+
+The default directory is resolved when the client is built. The CLI always
+caches in the default directory. "No result found" answers are cached too.
+
+## Requests and limits
+
+Requests go out one at a time, at most two per second by default
+(`requests_per_second`), one calendar month per request (`chunk_months`) and
+5,000 rows per page. A 429, 502, 503 or 504 answer or a dropped connection is
+retried with exponential back-off (`max_retries`); the platform's "500
+Internal Server Error" page, which means the query was too heavy, is not
+retried: narrow the query instead.
+
+## Output shapes
+
+### Tidy output
+
+`tidy=True` on the point- and zone-data methods returns the long shape shared
+by these wrappers:
+
+| Column | Holds |
+|---|---|
+| `date` | the gas day, or the hour's start in UTC for hourly data (`datetime64[ns]`) |
+| point data | `indicator`, `point_key`, `point_label`, `operator_key`, `operator_label`, `direction_key` |
+| zone data | `indicator`, `bz_key`, `bz_short`, `operator_key`, `operator_label`, `direction_key`, `adjacent_systems_key`, `adjacent_systems_label` |
+| `value` | float; records without a value are dropped |
+| `unit` | `kWh/d`, `kWh/h`, `kWh/Nm3`, ... |
+
+Rows are sorted by the dimensions, then `date`. The default output keeps every
+field of the API, in snake_case, typed, including records without a value
+(exemptions, and stray one-hour records the platform files among daily
+data).
+
+### Polars
+
+With the extra installed (`entsog-api[polars]`), `as_polars=True` on the
+point- and zone-data methods returns a `polars.DataFrame`, with or without
+`tidy`.
+
+### Incremental updates
+
+`update_csv(path, dataset, ...)` keeps a tidy CSV of `operational` or
+`aggregated` data. The first run writes the full extract from `start`; later
+runs re-fetch from `lookback_days` (90 by default) before the last stored date,
+since operators revise provisional values, upsert on `date` and the keys
+(indicator, point, operator and direction; for zone data, zone, operator,
+direction and adjacent system), and leave the file untouched when nothing
+changed. It returns only the new/revised rows.
+`new_observations(existing, dataset, ...)` returns that delta for a DataFrame
+or CSV path without writing anything.
+
+```python
+client.update_csv("spain.csv", "aggregated", zones="ES", start="2020")
+delta = client.new_observations(
+    "pirineos.csv",
+    "operational",
+    indicators="Physical Flow",
+    point_directions="ES-TSO-0006ITP-00304exit",
+    start="2026-10",
+)
+```
+
+## Command line
+
+Every method of the CLI is a subcommand; run `uv run entsog-api --help`.
+
+```bash
+uv run entsog-api indicators
+uv run entsog-api balancing-zones
+uv run entsog-api operators --country ES
+uv run entsog-api connection-points --out points.csv
+uv run entsog-api interconnections --from-zone ES --to-zone FR
+uv run entsog-api point-directions --point ITP-00304 --has-data
+
+uv run entsog-api physical-flows --start 2024-01 --point-directions "ES-TSO-0006ITP-00304exit,FR-TSO-0002ITP-00304exit"
+uv run entsog-api physical-flows --start 2024-01-15 --end 2024-01-15 --points ITP-00304 --period-type hour --tidy
+uv run entsog-api capacities --start 2024 --point-directions FR-TSO-0002ITP-00304entry --out caps.parquet
+uv run entsog-api operational-data "Nomination;Renomination" 2024-06 --operators ES-TSO-0006 --out noms.xlsx
+uv run entsog-api aggregated-data --start 2024 --zones ES --direction exit --tidy
+
+uv run entsog-api query interruptions --params "from=2024-01-01&to=2024-01-31&operatorKey=ES-TSO-0006"
+uv run entsog-api update-csv pirineos.csv operational --indicators "Physical Flow" --point-directions ES-TSO-0006ITP-00304exit --start 2015
+```
+
+Arguments that take several values separate them with `;` or `,`. Printed
+point and zone data show their main columns; `--out` writes every column and
+picks the format from the suffix (`.csv`, `.xlsx`, `.parquet`, `.json`). A
+failed command prints a one-line `Error: ...` and exits with code 1.
+
+## Logging
+
+The library logs to the `pyentsog` logger and stays silent until you attach a
+handler. Requests, cache hits, throttle sleeps, each page and each month go
+out at `DEBUG`; retries after a 429/5xx answer at `WARNING`; one summary line
+per fetch, export or incremental update at `INFO`.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("pyentsog").setLevel(logging.INFO)
+```
+
+On the command line, two flags work with any command (before or after it):
+
+```bash
+# Colored log lines on stderr; stdout keeps only the command's output
+uv run entsog-api physical-flows --start 2024 --points ITP-00304 --log-level info
+
+# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+uv run entsog-api update-csv spain.csv aggregated --zones ES --start 2020 --log-file entsog.log
+```
+
+`--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
+CLI quiet) or `error`. When a command fails, the full traceback goes to the log
+(visible with `--log-level debug`, always kept in `--log-file`).
+
+## Development
+
+```bash
+uv sync
+uv run pytest               # network-mocked tests + coverage
+uv run pytest -m live       # one smoke test against the real API
+```
+
+Full quality gate (mirrors CI):
+
+```bash
+uv run ruff check . && uv run ruff format --check .
+uv run codespell src tests README.md CHANGELOG.md
+uv run deptry src
+uv run interrogate -c pyproject.toml src tests   # docstring coverage >= 95%
+uv run mypy
+uv run ty check
+uv run pytest
+uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+```
+
+## Citation
+
+If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
+
+> Morão, H. (2026). *entsog-api* (v0.1.0) [Software].
+> https://github.com/hmorao95/entsog-api
+
+Please also credit the data source: ENTSOG Transparency Platform
+(transparency.entsog.eu), with the data published by the transmission system
+operators.
+
+## Data source & license
+
+Data: European Network of Transmission System Operators for Gas (ENTSOG),
+[Transparency Platform](https://transparency.entsog.eu/); the operators
+publish their own data there. Check the platform's terms of use before
+redistributing extracts.
+
+This wrapper code is released under the MIT License. It is an independent
+project and is not affiliated with or endorsed by ENTSOG.

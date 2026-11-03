@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com),
+and this project adheres to [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+### Added
+
+- `EntsogClient` for the ENTSOG Transparency Platform API: reference data
+  (`operators`, `balancing_zones`, `connection_points`, `interconnections`,
+  `point_directions`, `indicators`), point data (`operational_data`,
+  `physical_flows`, `capacities`), zone data (`aggregated_data`), any other
+  endpoint (`query`), the `to_csv`/`to_excel`/`to_parquet`/`to_json` writers,
+  `new_observations` and `update_csv`.
+- Ready-made `pointDirection` keys on interconnections and operator point
+  directions; zone and country filters that ignore case and the zone keys'
+  trailing dashes.
+- Inclusive gas-day bounds (`2024`, `2024-Q2`, `2024-06`, a day) for daily and
+  hourly data, a `gas_day` column and UTC timestamps; indicator names matched
+  case-insensitively.
+- Month-sized request chunks and paging that follows the API's raw page
+  counts; "No result found" answers treated as empty; short messages for
+  error answers, including the "query too heavy" page, which is not retried.
+- Tidy long output (`tidy=True`) with units, and polars output
+  (`as_polars=True`, `polars` extra).
+- Incremental tidy CSV updates that re-fetch a look-back window and upsert on
+  the dataset's keys.
+- On-disk JSON cache (24 h), client-side throttle, retries with back-off.
+- python-fire CLI (`entsog-api`) with one command per method, `--out` to
+  CSV/Excel/Parquet/JSON, `--log-level` and `--log-file`.
+- Shared plumbing from [wrapkit](https://github.com/hmorao95/wrapkit) v0.2.1
+  (logging, cache, retries and throttle, tidy and polars helpers,
+  incremental upserts, writers, the CLI runner).
+- Network-mocked test suite with fixtures trimmed from live answers, one
+  opt-in live test, Sphinx docs.
+
+[Unreleased]: https://github.com/hmorao95/entsog-api/commits/main
