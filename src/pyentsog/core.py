@@ -77,7 +77,7 @@ import requests  # HTTP client for the ENTSOG API.
 from wrapkit.cache import DEFAULT_CACHE_DIR, DiskCache, resolve_cache_dir
 from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
 from wrapkit.frames import as_polars as _to_polars
-from wrapkit.frames import period_end, period_start, tidy_frame
+from wrapkit.frames import period_end, period_start, snake, tidy_frame
 from wrapkit.http import RetryPolicy, Throttle, get_with_retries, user_agent
 from wrapkit.incremental import read_existing, select_new, upsert
 from wrapkit.io import write_frame
@@ -468,11 +468,10 @@ def _snake(name: str) -> str:
     """
     if name in _SNAKE_FIXES:
         return _SNAKE_FIXES[name]
+    # ENTSOG writes some acronyms with a lower-case first letter (tSOCountry).
     if re.match(r"^[a-z][A-Z]{2}", name):
         name = name[:1].upper() + name[1:]
-    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
-    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
-    return re.sub(r"[^0-9A-Za-z]+", "_", name).strip("_").lower()
+    return snake(name, acronyms=True)
 
 
 def _as_list(values: str | Iterable[object] | None) -> list[str]:

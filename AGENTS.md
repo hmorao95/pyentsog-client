@@ -37,10 +37,11 @@ there, release a tag, then bump the pin here.
 
 What stays here: the indicator lists and their spellings, the two datasets
 (`DATASETS`: endpoints, tidy dims and upsert keys), the snake_case conversion
-of ENTSOG's field names (`_snake`; wrapkit's `snake` splits acronyms such as
-`tSOCountry` badly), gas-day bounds and month chunks, paging on the raw page
-counts, the "No result found" and error-page handling, the reference-data
-column lists and filters, the tidy mapping (`_to_tidy`) and the CLI commands.
+of ENTSOG's field names (`_snake`: its fixes and lower-case-first acronyms such
+as `tSOCountry`, then wrapkit's `snake(..., acronyms=True)`), gas-day bounds
+and month chunks, paging on the raw page counts, the "No result found" and
+error-page handling, the reference-data column lists and filters, the tidy
+mapping (`_to_tidy`) and the CLI commands.
 
 ## Setup
 
