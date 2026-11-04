@@ -720,7 +720,7 @@ wheels = [
 
 [[package]]
 name = "entsog-api"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 default-groups = ["dev", "typing"]
 dependencies = [

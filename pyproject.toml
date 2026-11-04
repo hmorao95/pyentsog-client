@@ -1,6 +1,6 @@
 [project]
 name = "entsog-api"
-version = "0.1.0"
+version = "0.1.1"
 description = "Python wrapper for the ENTSOG Transparency Platform: European gas flows, nominations, allocations, capacities, interconnection points and balancing zones."
 readme = "README.md"
 requires-python = ">=3.10"
