@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- A filter given but empty was dropped, so the query ran unfiltered over all
+  of Europe: `point_directions=[]`, a column of `interconnections()` with no
+  keys left (only missing values), `points=""`, or an empty `operators=`,
+  `zones=`, `countries=` or `adjacent_systems=` (also `--zones ";"` on the
+  command line). `operational_data`, `physical_flows`, `capacities` and
+  `aggregated_data` now raise `ValueError` for such a filter; `None` (or
+  leaving the argument out) still means no filter.
+
 ## [0.1.2] - 2026-11-04
 
 ### Fixed

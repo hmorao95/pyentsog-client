@@ -495,6 +495,37 @@ def _as_list(values: str | Iterable[object] | None) -> list[str]:
     return [t for t in texts if t]
 
 
+def _filter(values: str | Iterable[object] | None, name: str) -> list[str] | None:
+    """
+    Normalise an optional filter argument, refusing an empty one.
+
+    ``None`` means no filter. A filter that is given but holds no value (an
+    empty list or string, or only missing entries, as in an empty column of
+    :meth:`EntsogClient.interconnections`) would otherwise be dropped and the
+    query would cover all of Europe.
+
+    Args:
+        values (str | Iterable[object] | None): The filter, or ``None``.
+        name (str): The argument name, for the error message.
+
+    Returns:
+        list[str] | None: The values as trimmed strings, or ``None``.
+
+    Raises:
+        ValueError: If the filter is given but empty.
+    """
+    if values is None:
+        return None
+    items = _as_list(values)
+    if not items:
+        msg = (
+            f"{name} was given but holds no value (it is empty or all missing); "
+            "pass None for no filter."
+        )
+        raise ValueError(msg)
+    return items
+
+
 def _missing(value: object) -> bool:
     """
     Tell whether a scalar is a missing value.
@@ -1442,19 +1473,20 @@ class EntsogClient:
             list[tuple[str, str]]: The parameters.
 
         Raises:
-            ValueError: If no indicator is given or the direction is invalid.
+            ValueError: If no indicator is given, a filter is given but empty
+                or the direction is invalid.
         """
         names = [_indicator(i) for i in _as_list(indicators)]
         if not names:
             msg = f"Give at least one indicator, e.g. one of: {', '.join(INDICATORS[:4])}."
             raise ValueError(msg)
         params = [("indicator", ",".join(dict.fromkeys(names)))]
-        for name, values in (
-            ("pointDirection", point_directions),
-            ("pointKey", points),
-            ("operatorKey", operators),
+        for name, arg, values in (
+            ("pointDirection", "point_directions", point_directions),
+            ("pointKey", "points", points),
+            ("operatorKey", "operators", operators),
         ):
-            if items := _as_list(values):
+            if items := _filter(values, arg):
                 params.append((name, ",".join(items)))
         if (way := _direction(direction)) is not None:
             params.append(("directionKey", way))
@@ -1519,6 +1551,8 @@ class EntsogClient:
         and recommends ``point_directions`` (keys such as
         ``ES-TSO-0006ITP-00304exit``, from :meth:`interconnections` or
         :meth:`point_directions`) over ``points`` without ``operators``.
+        ``None`` leaves a filter out; a filter given but empty (``[]``, or
+        only missing values) raises rather than query all of Europe.
 
         Values are in the units the operators report: ``kWh/d`` for daily
         and ``kWh/h`` for hourly energy, ``kWh/Nm3`` for calorific values.
@@ -1548,8 +1582,8 @@ class EntsogClient:
             pd.DataFrame | pl.DataFrame: The records (empty when none match).
 
         Raises:
-            ValueError: For a missing indicator, a bad date, direction or
-                period type.
+            ValueError: For a missing indicator, a filter given but empty, a
+                bad date, direction or period type.
         """
         if period_type not in {"day", "hour"}:
             msg = f"period_type must be 'day' or 'hour', got {period_type!r}."
@@ -1798,8 +1832,8 @@ class EntsogClient:
             pd.DataFrame | pl.DataFrame: The zone flows.
 
         Raises:
-            ValueError: For an unknown zone, a missing indicator, a bad date
-                or direction.
+            ValueError: For an unknown zone, a missing indicator, a filter
+                given but empty, a bad date or direction.
         """
         spec = DATASETS["aggregated"]
         names = [_indicator(i) for i in _as_list(indicators)]
@@ -1808,10 +1842,10 @@ class EntsogClient:
             raise ValueError(msg)
         params = [("indicator", ",".join(dict.fromkeys(names)))]
         for name, values in (
-            ("bzKey", self._zone_keys(zones)),
-            ("countryKey", [v.upper() for v in _as_list(countries)]),
-            ("operatorKey", _as_list(operators)),
-            ("adjacentSystemsKey", _as_list(adjacent_systems)),
+            ("bzKey", self._zone_keys(_filter(zones, "zones"))),
+            ("countryKey", [v.upper() for v in _filter(countries, "countries") or []]),
+            ("operatorKey", _filter(operators, "operators")),
+            ("adjacentSystemsKey", _filter(adjacent_systems, "adjacent_systems")),
         ):
             if values:
                 params.append((name, ",".join(values)))

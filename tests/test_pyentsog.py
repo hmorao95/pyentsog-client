@@ -537,6 +537,36 @@ def test_operational_data_filters_and_errors(
         client.operational_data("GCV", "2024-01-01", direction="up")
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("point_directions", []),
+        ("point_directions", pd.Series([], dtype="string")),
+        ("point_directions", pd.Series([pd.NA, pd.NA], dtype="string")),
+        ("points", ""),
+        ("operators", [None, float("nan")]),
+    ],
+)
+def test_operational_data_refuses_empty_filters(
+    client: EntsogClient, fake: FakeEntsog, name: str, value: Any
+) -> None:
+    """A point filter given but empty raises instead of querying all of Europe."""
+    with pytest.raises(ValueError, match=f"{name} was given but holds no value"):
+        client.physical_flows("2024-01-01", "2024-01-02", **{name: value})
+    assert not fake.data_calls()
+
+
+def test_operational_data_refuses_an_empty_interconnection_column(
+    client: EntsogClient, fake: FakeEntsog
+) -> None:
+    """A column of interconnections() with no keys left is refused."""
+    every = client.interconnections()
+    none = every[every["point_key"] == "DIS-00001"]["to_point_direction"]
+    with pytest.raises(ValueError, match="point_directions was given"):
+        client.physical_flows("2024-01-01", "2024-01-01", point_directions=none)
+    assert not fake.data_calls()
+
+
 def test_physical_flows_and_capacities(client: EntsogClient, fake: FakeEntsog) -> None:
     """The helpers send their indicators."""
     flows = client.physical_flows("2024-01-01", "2024-01-03", ES_EXIT, as_polars=True)
@@ -600,6 +630,34 @@ def test_aggregated_data(client: EntsogClient, fake: FakeEntsog) -> None:
     assert frame["value"].tolist() == [679460.0]
     assert frame["gas_day"].iloc[0] == pd.Timestamp("2024-01-01")
     assert frame["count_point_presents"].iloc[0] == "1"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("zones", []),
+        ("countries", ""),
+        ("operators", pd.Series([pd.NA], dtype="string")),
+        ("adjacent_systems", []),
+    ],
+)
+def test_aggregated_data_refuses_empty_filters(
+    client: EntsogClient, fake: FakeEntsog, name: str, value: Any
+) -> None:
+    """A zone-data filter given but empty raises instead of querying all of Europe."""
+    with pytest.raises(ValueError, match=f"{name} was given but holds no value"):
+        client.aggregated_data("2024-01-01", "2024-01-01", **{name: value})
+    assert not fake.data_calls("aggregateddata")
+
+
+def test_cli_refuses_empty_filters(cli: Any, fake: FakeEntsog) -> None:
+    """A CLI filter of separators only is an error, not an unfiltered query."""
+    with pytest.raises(ValueError, match="zones was given but holds no value"):
+        fire.Fire(
+            cli,
+            command=["aggregated-data", "--start", "2024-01-01", "--zones", ";"],
+        )
+    assert not fake.data_calls("aggregateddata")
 
 
 def test_aggregated_data_tidy(client: EntsogClient) -> None:
