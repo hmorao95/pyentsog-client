@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   command line). `operational_data`, `physical_flows`, `capacities` and
   `aggregated_data` now raise `ValueError` for such a filter; `None` (or
   leaving the argument out) still means no filter.
+- On Windows, a clone whose path has non-ASCII characters (such as
+  `C:\Users\João\...`) left `pyentsog` unimportable when `uv sync` built the
+  environment on Python 3.10 or 3.11, which read the editable install's `.pth`
+  file in the ANSI code page. The development environment now defaults to
+  Python 3.12 (`.python-version`), which reads it as UTF-8. CI still runs the
+  checks on 3.10. The README gives workarounds for 3.10 and 3.11.
 
 ## [0.1.2] - 2026-11-04
 
