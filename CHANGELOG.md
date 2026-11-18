@@ -23,6 +23,36 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   Python 3.12 (`.python-version`), which reads it as UTF-8. CI still runs the
   checks on 3.10. The README gives workarounds for 3.10 and 3.11.
 
+### Security
+
+- wrapkit is now pinned at
+  [v0.2.9](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.9) (was
+  v0.2.6), which brings these fixes:
+  - Cache entries are written through a temp file created exclusively under a
+    random name, owner-only on POSIX. Another account that can write the
+    cache directory can no longer redirect the write to another file, and two
+    writes of the same entry no longer break each other. An entry that is not
+    a regular file is ignored.
+  - v0.2.9's other fixes mask an API key in more log records and in the
+    CLI's one-line error message. ENTSOG needs no key, so they change nothing
+    here.
+  - Also from v0.2.7 and v0.2.8:
+    - Month bounds written `2024-6`, `06/2024`, `Jun 2024` or `2024.06` now
+      cover the whole month; as an `end` they used to stop at the month's
+      first day.
+    - The SDMX month spelling `2024-M06` now means June 2024. It was read as
+      1 January 2024, so an `end` bound kept only that day.
+    - A failed TLS certificate check now fails at once. It used to be retried
+      four times, about 15 s of waiting, before the same error.
+    - A cache lifetime of 0 now always refetches. An entry written a moment
+      earlier could still be served when its file time was a hair ahead of
+      the clock.
+    - `--out ./data.csv` now writes to the current directory, as a path with
+      a folder should; it used to land in `outputs/data.csv`.
+    - `snake` spells out accents and German letters instead of turning them
+      into underscores. ENTSOG's field names are ASCII, so no column is
+      renamed.
+
 ## [0.1.2] - 2026-11-04
 
 ### Fixed
