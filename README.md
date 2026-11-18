@@ -359,7 +359,7 @@ affected.
 
 If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *entsog-api* (v0.1.2) [Software].
+> Morão, H. (2026). *entsog-api* (v0.1.3) [Software].
 > https://github.com/hmorao95/entsog-api
 
 Please also credit the data source: ENTSOG Transparency Platform
