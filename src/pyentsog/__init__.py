@@ -16,6 +16,7 @@ Exports:
     CAPACITY_INDICATORS: The firm and interruptible capacity indicators.
     ZONE_INDICATORS: The balancing-zone indicators.
     BASE_URL: Root of the ENTSOG API.
+    RATE_LIMIT: The request limit the client enforces (one per second).
     DEFAULT_CACHE_DIR: Default ``cache_dir`` (``~/.cache/pyentsog``); pass
         ``cache_dir=None`` instead to turn the on-disk cache off.
     main: Entry point for the ``python-fire`` command-line interface.
@@ -29,6 +30,7 @@ from pyentsog.core import (
     DATASETS,
     DEFAULT_CACHE_DIR,
     INDICATORS,
+    RATE_LIMIT,
     ZONE_INDICATORS,
     Dataset,
     EntsogClient,
@@ -41,6 +43,7 @@ __all__ = [
     "DATASETS",
     "DEFAULT_CACHE_DIR",
     "INDICATORS",
+    "RATE_LIMIT",
     "ZONE_INDICATORS",
     "Dataset",
     "EntsogClient",

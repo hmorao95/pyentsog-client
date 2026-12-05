@@ -21,11 +21,13 @@ import pandas as pd
 import polars as pl
 import pytest
 import requests
+from wrapkit.http import RateLimitError, Throttle
 
 from pyentsog import (
     CAPACITY_INDICATORS,
     DATASETS,
     INDICATORS,
+    RATE_LIMIT,
     ZONE_INDICATORS,
     EntsogClient,
     core,
@@ -782,7 +784,7 @@ class FakeSession:
 def _session_client(
     session: FakeSession, tmp_path: Path | None = None, **kwargs: Any
 ) -> EntsogClient:
-    """Build a client on a fake session, without throttling."""
+    """Build a client on a fake session (the test's sleeps are recorded)."""
     return EntsogClient(
         cache_dir=tmp_path,
         requests_per_second=None,
@@ -875,9 +877,8 @@ def test_http_errors_are_short() -> None:
         client._request("x")
 
 
-def test_retries_but_not_on_heavy_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_retries_but_not_on_heavy_queries() -> None:
     """503 is retried; the 500 "query too heavy" page is not."""
-    monkeypatch.setattr("wrapkit.http.time.sleep", lambda _s: None)
     session = FakeSession(
         FakeResponse(503, {"message": "busy"}),
         FakeResponse(200, {"meta": {}, "x": []}),
@@ -889,6 +890,72 @@ def test_retries_but_not_on_heavy_queries(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(RuntimeError, match="HTTP 500"):
         client._request("y")
     assert len(session.calls) == 3
+
+
+# --------------------------------------------------------------------------- #
+# Request limit
+# --------------------------------------------------------------------------- #
+def test_rate_limit_default_and_ceiling() -> None:
+    """The default rate is the limit; slower is allowed, faster raises."""
+    assert RATE_LIMIT.interval == pytest.approx(1.0)
+    assert "no published limit" in RATE_LIMIT.source
+    assert "Terms_and_Conditions_of_Use.pdf" in RATE_LIMIT.source
+    assert EntsogClient(cache_dir=None)._throttle.interval == pytest.approx(1.0)
+    for off in (None, 0):
+        client = EntsogClient(cache_dir=None, requests_per_second=off)
+        assert client._throttle.interval == pytest.approx(1.0)
+    slower = EntsogClient(cache_dir=None, requests_per_second=0.5)
+    assert slower._throttle.interval == pytest.approx(2.0)
+    with pytest.raises(RateLimitError, match="exceeds the provider's limit"):
+        EntsogClient(cache_dir=None, requests_per_second=2.0)
+
+
+def test_every_attempt_and_page_waits(
+    monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
+) -> None:
+    """Retries and pages each wait their turn; cache hits do not."""
+    monkeypatch.setattr(core, "_PAGE_SIZE", 1)
+    retry = FakeResponse(429, {"message": "slow down"})
+    retry.headers["Retry-After"] = "7"
+    session = FakeSession(
+        retry,
+        FakeResponse(200, {"meta": {"total": 1}, "x": [{"id": 1}]}),
+        FakeResponse(200, {"meta": {"total": 1}, "x": [{"id": 2}]}),
+        FakeResponse(404, {"message": "No result found"}),
+    )
+    turns: list[Throttle] = []
+    wait = Throttle.wait
+
+    def counted(self: Throttle) -> None:
+        turns.append(self)
+        wait(self)
+
+    monkeypatch.setattr(Throttle, "wait", counted)
+    client = _session_client(session)
+    assert [r["id"] for r in client._rows("x")] == [1, 2]
+    assert len(turns) == len(session.calls) == 4
+    # Retry-After 7 s is honoured in full, then the throttle spaces each
+    # attempt by up to 1 s.
+    assert sleeps[0] == pytest.approx(7.0)
+    assert len(sleeps) == 4
+    assert all(0.5 < s <= 1.0 for s in sleeps[1:])
+
+
+def test_month_chunks_share_one_budget(sleeps: list[float], tmp_path: Path) -> None:
+    """Each month chunk waits; two clients share the budget; hits are free."""
+    session = FakeSession(
+        *(FakeResponse(404, {"message": "No result found"}) for _ in range(3))
+    )
+    client = _session_client(session, tmp_path)
+    frame = client.operational_data("Physical Flow", "2024-01-01", "2024-02-29")
+    assert frame.empty
+    assert len(session.calls) == 2
+    other = _session_client(session, tmp_path)
+    other.operational_data("Physical Flow", "2024-01-01", "2024-02-29")
+    assert len(session.calls) == 2  # cache hits: no request, no wait
+    other._request("operators")
+    assert len(sleeps) == 2
+    assert all(0.5 < s <= 1.0 for s in sleeps)
 
 
 # --------------------------------------------------------------------------- #

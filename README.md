@@ -36,8 +36,8 @@ and interconnections. This wrapper handles its habits for you:
   revised values).
 - Reads any other endpoint (interruptions, urgent market messages, CMP data,
   tariffs) with `query`.
-- Caches raw JSON answers on disk (24 h), throttles requests and retries
-  throttled or failed calls.
+- Caches raw JSON answers on disk (24 h), keeps to one request per second and
+  retries throttled or failed calls.
 
 No API key is needed.
 
@@ -212,14 +212,29 @@ EntsogClient(cache_dir=None)  # no on-disk cache
 The default directory is resolved when the client is built. The CLI always
 caches in the default directory. "No result found" answers are cached too.
 
-## Requests and limits
+## Request limits
 
-Requests go out one at a time, at most two per second by default
-(`requests_per_second`), one calendar month per request (`chunk_months`) and
-5,000 rows per page. A 429, 502, 503 or 504 answer or a dropped connection is
-retried with exponential back-off (`max_retries`); the platform's "500
-Internal Server Error" page, which means the query was too heavy, is not
-retried: narrow the query instead.
+ENTSOG publishes no numeric limit. Its
+[terms of use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
+(clause 4.7, read 5 December 2026) forbid automatic extraction that slows the
+platform down and let ENTSOG block users who download 7.5 times more than the
+average user. This client keeps to one request per second (`RATE_LIMIT` in
+`pyentsog`).
+
+Every network request waits its turn: each month chunk (`chunk_months`), each
+5,000-row page and each retry. Cache hits do not wait. All clients in one
+process share the same budget; separate processes do not coordinate with each
+other.
+
+To go slower, pass a lower rate, e.g. `EntsogClient(requests_per_second=0.5)`.
+`None` or `0` means one per second, not "no throttle". A faster rate raises
+`RateLimitError` when the client is built.
+
+A 429, 502, 503 or 504 answer or a dropped connection is retried with
+exponential back-off (`max_retries`); a `Retry-After` of up to 120 s is
+honoured in full, a longer one is not retried. The platform's "500 Internal
+Server Error" page, which means the query was too heavy, is not retried:
+narrow the query instead.
 
 ## Output shapes
 

@@ -78,7 +78,13 @@ from wrapkit.cache import DEFAULT_CACHE_DIR, DiskCache, resolve_cache_dir
 from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.frames import period_end, period_start, snake, tidy_frame
-from wrapkit.http import RetryPolicy, Throttle, get_with_retries, user_agent
+from wrapkit.http import (
+    RateLimit,
+    RetryPolicy,
+    Throttle,
+    get_with_retries,
+    user_agent,
+)
 from wrapkit.incremental import read_existing, select_new, upsert
 from wrapkit.io import write_frame
 from wrapkit.log import configure_logging, loggable, package_logger
@@ -99,6 +105,7 @@ __all__ = [
     "DATASETS",
     "DEFAULT_CACHE_DIR",
     "INDICATORS",
+    "RATE_LIMIT",
     "ZONE_INDICATORS",
     "Dataset",
     "EntsogClient",
@@ -113,6 +120,22 @@ _DIST = "entsog-api"
 
 #: Root of the ENTSOG Transparency Platform API.
 BASE_URL = "https://transparency.entsog.eu/api/v1"
+
+#: The request limit this client enforces. ENTSOG publishes no number: clause
+#: 4.7 of its terms of use bars automatic extraction that reduces the
+#: platform's performance and lets it block users who download 7.5 times more
+#: than the average user, so the client keeps to one request per second.
+RATE_LIMIT = RateLimit(
+    requests_per_second=1.0,
+    source=(
+        "no published limit; client default. ENTSOG terms of use, clause 4.7: "
+        "https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf "
+        "(read 2026-12-05)"
+    ),
+)
+
+# Throttle key: every client in this process shares one request budget.
+_RATE_KEY = "transparency.entsog.eu"
 
 # Browser-like User-Agent naming this project.
 _USER_AGENT = user_agent("entsog-api", "0.1", "https://github.com/hmorao95/entsog-api")
@@ -948,9 +971,12 @@ class EntsogClient:
         cache_ttl_hours (float): How long a cached answer stays fresh.
         timeout (float): Per-request timeout in seconds. The platform stops
             any query after 60 seconds.
-        requests_per_second (float | None): Client-side throttle for network
-            requests (cache hits are never throttled); ``None`` disables it.
-            ENTSOG asks users not to send many requests at once.
+        requests_per_second (float | None): Network-request rate (cache hits
+            are never throttled). ``None`` or ``0`` means
+            :data:`RATE_LIMIT`, one request per second; a slower rate is
+            allowed, a faster one raises ``RateLimitError``. The throttle
+            cannot be turned off and is shared by every client in the
+            process, and it gates every attempt, retries and pages included.
         max_retries (int): Retries after a 429/502/503/504 answer or a
             dropped connection, with exponential back-off.
         chunk_months (int): Calendar months per request for time series;
@@ -963,7 +989,7 @@ class EntsogClient:
         cache_dir: CacheDir = DEFAULT_CACHE_DIR,
         cache_ttl_hours: float = 24.0,
         timeout: float = 90.0,
-        requests_per_second: float | None = 2.0,
+        requests_per_second: float | None = None,
         max_retries: int = 4,
         chunk_months: int = 1,
         session: requests.Session | None = None,
@@ -977,14 +1003,17 @@ class EntsogClient:
                 disable disk caching.
             cache_ttl_hours (float): Freshness window for cached answers.
             timeout (float): Per-request timeout in seconds.
-            requests_per_second (float | None): Network-request throttle.
+            requests_per_second (float | None): Network-request rate;
+                ``None`` for :data:`RATE_LIMIT`, never faster.
             max_retries (int): Retries for 429/502/503/504 answers and
                 transport errors.
             chunk_months (int): Calendar months per time-series request.
             session (requests.Session | None): Optional pre-built HTTP session.
 
         Raises:
-            ValueError: If ``chunk_months`` is below 1.
+            ValueError: If ``chunk_months`` is below 1, or (as wrapkit's
+                ``RateLimitError``) if ``requests_per_second`` is faster than
+                :data:`RATE_LIMIT`.
         """
         if chunk_months < 1:
             msg = f"chunk_months must be at least 1, got {chunk_months}."
@@ -1000,7 +1029,9 @@ class EntsogClient:
             session = requests.Session()
             session.headers["User-Agent"] = _USER_AGENT
         self.session = session
-        self._throttle = Throttle(requests_per_second, _log)
+        self._throttle = Throttle(
+            requests_per_second, _log, limit=RATE_LIMIT, key=_RATE_KEY
+        )
 
     def __repr__(self) -> str:
         """

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- `RATE_LIMIT`: the request limit the client enforces, one request per second.
+  ENTSOG publishes no number; its terms of use (clause 4.7) forbid extraction
+  that slows the platform. The README has a new "Request limits" section.
+
+### Changed
+
+- `requests_per_second` now defaults to one request per second (was two).
+  `None` or `0` now means one per second instead of turning the throttle off,
+  and a faster rate raises `RateLimitError` when the client is built. All
+  clients in a process share one request budget.
+- wrapkit is now pinned at
+  [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
+  v0.2.10): the throttle enforces `RATE_LIMIT` as a ceiling shared by every
+  client, and a 429 or 503 `Retry-After` of up to 120 s is now waited out in
+  full (it was cut to 30 s).
+
 ### Fixed
 
 - wrapkit is now pinned at
