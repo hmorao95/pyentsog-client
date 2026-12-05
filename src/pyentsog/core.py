@@ -37,7 +37,7 @@ fetches point data (:meth:`~EntsogClient.operational_data`,
 data (:meth:`~EntsogClient.aggregated_data`) into typed pandas frames with an
 opt-in tidy shape and polars output, reads any other endpoint
 (:meth:`~EntsogClient.query`), writes CSV/Excel/Parquet/JSON, keeps a tidy CSV
-current (:meth:`~EntsogClient.update_csv`) and caches raw answers on disk.
+current (:meth:`~EntsogClient.update_csv`). Nothing is cached on disk.
 
 The module also defines a small :class:`_Cli` facade that `python-fire
 <https://github.com/google/python-fire>`_ turns into a command-line interface.
@@ -66,15 +66,14 @@ import math  # Spots NaN filter values.
 import re  # Field-name casing, endpoint names and error pages.
 from collections.abc import Iterable  # Tells one filter value from several.
 from dataclasses import dataclass  # Builds the immutable Dataset value type.
-from pathlib import Path  # Cross-platform paths for the cache and outputs.
+from pathlib import Path  # Cross-platform paths for the outputs.
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard, overload
 from urllib.parse import parse_qsl  # Reads the CLI's query filters.
 
 import pandas as pd  # The tabular data type returned throughout.
 import requests  # HTTP client for the ENTSOG API.
 
-# Shared plumbing of the wrappers (logging, cache, retries, frames, CLI).
-from wrapkit.cache import DEFAULT_CACHE_DIR, DiskCache, resolve_cache_dir
+# Shared plumbing of the wrappers (logging, retries, frames, CLI).
 from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.frames import period_end, period_start, snake, tidy_frame
@@ -95,7 +94,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     import polars as pl
-    from wrapkit.cache import CacheDir
     from wrapkit.io import FrameFormat
 
 # Only the public surface is exported; helpers and the CLI facade stay private.
@@ -103,7 +101,6 @@ __all__ = [
     "BASE_URL",
     "CAPACITY_INDICATORS",
     "DATASETS",
-    "DEFAULT_CACHE_DIR",
     "INDICATORS",
     "RATE_LIMIT",
     "ZONE_INDICATORS",
@@ -112,7 +109,7 @@ __all__ = [
     "main",
 ]
 
-# Package name, also the cache directory under ``~/.cache``.
+# Package name.
 _PACKAGE = "pyentsog"
 
 # Distribution name, for the polars install hint.
@@ -959,20 +956,14 @@ class EntsogClient:
     One instance lists the reference data (operators, points, balancing
     zones, interconnections, operator point directions) and pulls point and
     zone time series into typed DataFrames, chunking long date ranges by
-    month and paging within each chunk. Retries, a request throttle and an
-    on-disk cache of raw answers are handled internally. No API key is
+    month and paging within each chunk. Retries and a request throttle are
+    handled internally; nothing is cached, so every call asks the API. No API key is
     needed.
 
     Args:
-        cache_dir (str | Path | None): Directory for cached JSON answers.
-            Defaults to :data:`DEFAULT_CACHE_DIR`, i.e. ``~/.cache/pyentsog``
-            (resolved when the client is built). ``None`` (or ``""``)
-            disables on-disk caching.
-        cache_ttl_hours (float): How long a cached answer stays fresh.
         timeout (float): Per-request timeout in seconds. The platform stops
             any query after 60 seconds.
-        requests_per_second (float | None): Network-request rate (cache hits
-            are never throttled). ``None`` or ``0`` means
+        requests_per_second (float | None): Network-request rate. ``None`` or ``0`` means
             :data:`RATE_LIMIT`, one request per second; a slower rate is
             allowed, a faster one raises ``RateLimitError``. The throttle
             cannot be turned off and is shared by every client in the
@@ -986,8 +977,6 @@ class EntsogClient:
 
     def __init__(
         self,
-        cache_dir: CacheDir = DEFAULT_CACHE_DIR,
-        cache_ttl_hours: float = 24.0,
         timeout: float = 90.0,
         requests_per_second: float | None = None,
         max_retries: int = 4,
@@ -998,10 +987,6 @@ class EntsogClient:
         Initialise the client; performs no network access.
 
         Args:
-            cache_dir (str | Path | None): Where to cache answers; omit it (or
-                pass :data:`DEFAULT_CACHE_DIR`) for the default, ``None`` to
-                disable disk caching.
-            cache_ttl_hours (float): Freshness window for cached answers.
             timeout (float): Per-request timeout in seconds.
             requests_per_second (float | None): Network-request rate;
                 ``None`` for :data:`RATE_LIMIT`, never faster.
@@ -1018,8 +1003,6 @@ class EntsogClient:
         if chunk_months < 1:
             msg = f"chunk_months must be at least 1, got {chunk_months}."
             raise ValueError(msg)
-        self.cache_dir = resolve_cache_dir(cache_dir, _PACKAGE)
-        self._cache = DiskCache(self.cache_dir, cache_ttl_hours * 3600.0, logger=_log)
         self.timeout = timeout
         self.chunk_months = chunk_months
         self._policy = RetryPolicy(
@@ -1038,15 +1021,12 @@ class EntsogClient:
         Describe the client.
 
         Returns:
-            str: ``EntsogClient(cache_dir=..., chunk_months=...)``.
+            str: ``EntsogClient(chunk_months=...)``.
         """
-        return (
-            f"EntsogClient(cache_dir={self.cache_dir!r}, "
-            f"chunk_months={self.chunk_months})"
-        )
+        return f"EntsogClient(chunk_months={self.chunk_months})"
 
     # ------------------------------------------------------------------ #
-    # HTTP + cache
+    # HTTP
     # ------------------------------------------------------------------ #
     def _request(
         self, endpoint: str, params: Sequence[tuple[str, str]] = ()
@@ -1054,10 +1034,9 @@ class EntsogClient:
         """
         Perform one GET below :data:`BASE_URL` and return the decoded JSON.
 
-        Serves a fresh cached answer when one exists; otherwise calls the API
-        (retrying 429/502/503/504 answers and dropped connections), turns an
-        HTTP error into a short message and caches the answer. The "No result
-        found" 404 is not an error: it comes back (and is cached) as ``None``.
+        Calls the API (retrying 429/502/503/504 answers and dropped
+        connections) and turns an HTTP error into a short message. The "No
+        result found" 404 is not an error: it comes back as ``None``.
 
         Args:
             endpoint (str): Endpoint below the base URL, e.g.
@@ -1073,9 +1052,6 @@ class EntsogClient:
                 other than a JSON object.
         """
         url = f"{BASE_URL}/{endpoint}"
-        hit, cached = self._cache.get(url, params)
-        if hit:
-            return cached if isinstance(cached, dict) else None
         _log.debug("GET %s %s", endpoint, loggable(params, ()))
         resp = get_with_retries(
             self.session,
@@ -1104,7 +1080,6 @@ class EntsogClient:
         else:
             msg = f"Unexpected answer for {endpoint}: {(resp.text or '')[:200]}"
             raise RuntimeError(msg)
-        self._cache.put(url, params, payload)
         return payload
 
     def _rows(

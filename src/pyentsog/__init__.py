@@ -17,8 +17,6 @@ Exports:
     ZONE_INDICATORS: The balancing-zone indicators.
     BASE_URL: Root of the ENTSOG API.
     RATE_LIMIT: The request limit the client enforces (one per second).
-    DEFAULT_CACHE_DIR: Default ``cache_dir`` (``~/.cache/pyentsog``); pass
-        ``cache_dir=None`` instead to turn the on-disk cache off.
     main: Entry point for the ``python-fire`` command-line interface.
 """
 
@@ -28,7 +26,6 @@ from pyentsog.core import (
     BASE_URL,
     CAPACITY_INDICATORS,
     DATASETS,
-    DEFAULT_CACHE_DIR,
     INDICATORS,
     RATE_LIMIT,
     ZONE_INDICATORS,
@@ -41,7 +38,6 @@ __all__ = [
     "BASE_URL",
     "CAPACITY_INDICATORS",
     "DATASETS",
-    "DEFAULT_CACHE_DIR",
     "INDICATORS",
     "RATE_LIMIT",
     "ZONE_INDICATORS",

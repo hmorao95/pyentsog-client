@@ -15,7 +15,7 @@ interconnections. The import package is `pyentsog` (like `entsoe-api` and
 [`eia-api`](https://github.com/hmorao95/eia-api): one client class
 (`EntsogClient`), typed pandas DataFrames with an opt-in tidy shape and polars
 output, automatic chunking and paging, CSV/Excel/Parquet/JSON export,
-incremental CSV updates, an on-disk cache and a python-fire CLI.
+incremental CSV updates and a python-fire CLI.
 
 Layout:
 
@@ -30,8 +30,7 @@ Layout:
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 pinned by git tag in `pyproject.toml`: the package logger, the CLI log
-handlers and the `main()` runner, the `DEFAULT_CACHE_DIR` sentinel and the
-disk cache, retries and the throttle, the User-Agent, period parsing, the tidy
+handlers and the `main()` runner, retries and the throttle, the User-Agent, period parsing, the tidy
 frame and polars conversion, the incremental helpers (`read_existing`,
 `select_new`, `upsert`), the file writer and the Fire helpers. Fix shared bugs
 there, release a tag, then bump the pin here.
@@ -94,7 +93,7 @@ path, e.g.
 
 - Answers are `{"meta": {...}, "<endpoint>": [rows]}`; without `limit` only
   100 rows come back. A query matching nothing is an HTTP 404 with
-  `{"message": "No result found"}`: `_request` returns (and caches) `None`.
+  `{"message": "No result found"}`: `_request` returns `None`.
 - `limit`/`offset` page over rows *before* the server drops some, so a page
   can be short although more follow. `meta.total` is that raw page count;
   `_rows` stops when it falls short of `limit`.
@@ -120,19 +119,18 @@ time.
 - **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff `EM`).
 - **HTTP**: every request goes through the single `EntsogClient._request`
-  choke point, which handles caching, retries and error messages. Tests mock
+  choke point, which handles retries and error messages. Tests mock
   that method (or put a fake session underneath); never hit the network in the
   default test run.
-- **Cache**: `cache_dir` defaults to the `DEFAULT_CACHE_DIR` sentinel, which
-  the constructor resolves to `~/.cache/pyentsog`; `cache_dir=None` (or `""`)
-  means no on-disk cache. Never resolve the home directory at import.
+- **No cache**: the client keeps no disk cache of API answers (owner
+  decision, 2026-12-05: provider terms restrict storing their content), so
+  every call asks the API. Do not add one back; exports the user asks for
+  (`to_csv`, `update_csv` and the like) are fine.
 - **Imports**: this package never imports fire directly; wrapkit's CLI helpers
   import it lazily.
 
 ## Tests
 
-- `tests/conftest.py` points `Path.home` at a temporary directory for every
-  test (autouse `fake_home`), so no test touches the real `~/.cache`.
 - Feed the fake ENTSOG service in `tests/test_pyentsog.py`
   (`FakeEntsog.request`, which applies the endpoints' filters, gas-day date
   semantics and paging to the fixtures) by monkeypatching

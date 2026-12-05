@@ -36,8 +36,8 @@ and interconnections. This wrapper handles its habits for you:
   revised values).
 - Reads any other endpoint (interruptions, urgent market messages, CMP data,
   tariffs) with `query`.
-- Caches raw JSON answers on disk (24 h), keeps to one request per second and
-  retries throttled or failed calls.
+- Keeps to one request per second and retries throttled or failed calls.
+  Nothing is cached on disk: every call asks the API.
 
 No API key is needed.
 
@@ -195,23 +195,6 @@ daily data and the hour's start in UTC (timezone-naive) for hourly data.
 The API's `timezone` parameter is not used: the manual says only `WET`
 converts reliably, and `UTC` is accepted but ignored.
 
-## Cache
-
-Raw JSON answers are cached on disk and reused for `cache_ttl_hours` (24 by
-default). `cache_dir` chooses where:
-
-```python
-from pyentsog import DEFAULT_CACHE_DIR, EntsogClient
-
-EntsogClient()  # default: ~/.cache/pyentsog
-EntsogClient(cache_dir=DEFAULT_CACHE_DIR)  # the same, spelled out
-EntsogClient(cache_dir="my_cache")  # a directory of your choice
-EntsogClient(cache_dir=None)  # no on-disk cache
-```
-
-The default directory is resolved when the client is built. The CLI always
-caches in the default directory. "No result found" answers are cached too.
-
 ## Request limits
 
 ENTSOG publishes no numeric limit. Its
@@ -222,7 +205,7 @@ average user. This client keeps to one request per second (`RATE_LIMIT` in
 `pyentsog`).
 
 Every network request waits its turn: each month chunk (`chunk_months`), each
-5,000-row page and each retry. Cache hits do not wait. All clients in one
+5,000-row page and each retry. All clients in one
 process share the same budget; separate processes do not coordinate with each
 other.
 
@@ -315,7 +298,7 @@ failed command prints a one-line `Error: ...` and exits with code 1.
 ## Logging
 
 The library logs to the `pyentsog` logger and stays silent until you attach a
-handler. Requests, cache hits, throttle sleeps, each page and each month go
+handler. Requests, throttle sleeps, each page and each month go
 out at `DEBUG`; retries after a 429/5xx answer at `WARNING`; one summary line
 per fetch, export or incremental update at `INFO`.
 

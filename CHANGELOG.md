@@ -34,6 +34,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   client, and a 429 or 503 `Retry-After` of up to 120 s is now waited out in
   full (it was cut to 30 s).
 
+### Removed
+
+- **Breaking:** the on-disk cache of raw answers is gone. `EntsogClient` no
+  longer takes `cache_dir` or `cache_ttl_hours`, has no `cache_dir`
+  attribute (its `repr` shows only `chunk_months`), and `DEFAULT_CACHE_DIR` is
+  no longer exported. Every call now goes to the API; a repeated call makes
+  its requests again, still paced by the one-request-per-second limit
+  (wrapkit's `Throttle`). Provider terms restrict storing their content, so
+  the wrapper keeps no copy of it on disk. Keep what you need with `to_csv`,
+  `to_parquet`, `update_csv` or the CLI's `--out`. The old cache folder,
+  `~/.cache/pyentsog`, is no longer read and can be deleted by hand.
+
 ### Fixed
 
 - wrapkit is now pinned at

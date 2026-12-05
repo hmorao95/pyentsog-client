@@ -166,13 +166,13 @@ def fake() -> FakeEntsog:
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, fake: FakeEntsog) -> EntsogClient:
-    """A cache-free client answered by the fake service."""
+    """A client answered by the fake service."""
     monkeypatch.setattr(
         EntsogClient,
         "_request",
         lambda self, endpoint, params=(): fake.request(endpoint, params),
     )
-    return EntsogClient(cache_dir=None, requests_per_second=None)
+    return EntsogClient(requests_per_second=None)
 
 
 # --------------------------------------------------------------------------- #
@@ -505,7 +505,7 @@ def test_operational_data_dedupes_and_cuts(monkeypatch: pytest.MonkeyPatch) -> N
         "_request",
         lambda self, endpoint, params=(): {"meta": {"total": 6}, "x": rows},
     )
-    client = EntsogClient(cache_dir=None, requests_per_second=None)
+    client = EntsogClient(requests_per_second=None)
     frame = client.operational_data("Physical Flow", "2023-12-31", "2024-01-02")
     # Two chunks answered the same six rows; the 3 January ones are cut.
     assert len(frame) == 4
@@ -735,7 +735,7 @@ def test_paging_follows_the_raw_total(monkeypatch: pytest.MonkeyPatch) -> None:
         return pages[len(seen) - 1]
 
     monkeypatch.setattr(EntsogClient, "_request", answer)
-    client = EntsogClient(cache_dir=None)
+    client = EntsogClient()
     rows = client._rows("x", [("a", "b")])
     assert [r["id"] for r in rows] == [1, 2, 3, 4, 5, 6]
     assert [p["offset"] for p in seen] == ["0", "3", "6"]
@@ -745,7 +745,7 @@ def test_paging_follows_the_raw_total(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# HTTP layer and cache
+# HTTP layer
 # --------------------------------------------------------------------------- #
 class FakeResponse:
     """A minimal stand-in for :class:`requests.Response`."""
@@ -781,12 +781,9 @@ class FakeSession:
         return self.responses.pop(0)
 
 
-def _session_client(
-    session: FakeSession, tmp_path: Path | None = None, **kwargs: Any
-) -> EntsogClient:
+def _session_client(session: FakeSession, **kwargs: Any) -> EntsogClient:
     """Build a client on a fake session (the test's sleeps are recorded)."""
     return EntsogClient(
-        cache_dir=tmp_path,
         requests_per_second=None,
         session=cast("requests.Session", session),
         **kwargs,
@@ -802,30 +799,27 @@ _HEAVY_PAGE = """<!DOCTYPE html><html><head><title>500 Internal Server Error</ti
 </div></body></html>"""
 
 
-def test_request_caches_answers(tmp_path: Path) -> None:
-    """Answers, "No result found" included, are cached on disk."""
+def test_request_always_asks_the_api() -> None:
+    """Answers and "No result found" come back; a repeat asks the API again."""
     session = FakeSession(
         FakeResponse(200, {"meta": {}, "x": [{"a": 1}]}),
         FakeResponse(404, {"message": "No result found"}),
+        FakeResponse(200, {"meta": {}, "x": [{"a": 1}]}),
     )
-    client = _session_client(session, tmp_path)
+    client = _session_client(session)
     params = [("limit", "5")]
     assert client._request("operators", params) == {"meta": {}, "x": [{"a": 1}]}
     call = session.calls[0]
     assert call["url"] == "https://transparency.entsog.eu/api/v1/operators"
     assert call["params"] == params
     assert client._request("operators", [("limit", "6")]) is None
-    again = _session_client(session, tmp_path)
-    assert again._request("operators", params) == {"meta": {}, "x": [{"a": 1}]}
-    assert again._request("operators", [("limit", "6")]) is None
-    assert len(session.calls) == 2
-    assert len(list(tmp_path.iterdir())) == 2
+    assert client._request("operators", params) == {"meta": {}, "x": [{"a": 1}]}
+    assert len(session.calls) == 3
 
 
-def test_default_session_and_cache_dir(fake_home: Path) -> None:
-    """Default session, cache directory and repr."""
+def test_default_session_and_repr() -> None:
+    """Default session and repr."""
     client = EntsogClient()
-    assert client.cache_dir == fake_home / ".cache" / "pyentsog"
     assert "entsog-api" in str(client.session.headers["User-Agent"])
     assert repr(client).endswith("chunk_months=1)")
     with pytest.raises(ValueError, match="chunk_months"):
@@ -900,20 +894,20 @@ def test_rate_limit_default_and_ceiling() -> None:
     assert RATE_LIMIT.interval == pytest.approx(1.0)
     assert "no published limit" in RATE_LIMIT.source
     assert "Terms_and_Conditions_of_Use.pdf" in RATE_LIMIT.source
-    assert EntsogClient(cache_dir=None)._throttle.interval == pytest.approx(1.0)
+    assert EntsogClient()._throttle.interval == pytest.approx(1.0)
     for off in (None, 0):
-        client = EntsogClient(cache_dir=None, requests_per_second=off)
+        client = EntsogClient(requests_per_second=off)
         assert client._throttle.interval == pytest.approx(1.0)
-    slower = EntsogClient(cache_dir=None, requests_per_second=0.5)
+    slower = EntsogClient(requests_per_second=0.5)
     assert slower._throttle.interval == pytest.approx(2.0)
     with pytest.raises(RateLimitError, match="exceeds the provider's limit"):
-        EntsogClient(cache_dir=None, requests_per_second=2.0)
+        EntsogClient(requests_per_second=2.0)
 
 
 def test_every_attempt_and_page_waits(
     monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
 ) -> None:
-    """Retries and pages each wait their turn; cache hits do not."""
+    """Retries and pages each wait their turn."""
     monkeypatch.setattr(core, "_PAGE_SIZE", 1)
     retry = FakeResponse(429, {"message": "slow down"})
     retry.headers["Retry-After"] = "7"
@@ -941,20 +935,19 @@ def test_every_attempt_and_page_waits(
     assert all(0.5 < s <= 1.0 for s in sleeps[1:])
 
 
-def test_month_chunks_share_one_budget(sleeps: list[float], tmp_path: Path) -> None:
-    """Each month chunk waits; two clients share the budget; hits are free."""
+def test_month_chunks_share_one_budget(sleeps: list[float]) -> None:
+    """Each month chunk waits; two clients share the budget; repeats ask again."""
     session = FakeSession(
-        *(FakeResponse(404, {"message": "No result found"}) for _ in range(3))
+        *(FakeResponse(404, {"message": "No result found"}) for _ in range(4))
     )
-    client = _session_client(session, tmp_path)
+    client = _session_client(session)
     frame = client.operational_data("Physical Flow", "2024-01-01", "2024-02-29")
     assert frame.empty
     assert len(session.calls) == 2
-    other = _session_client(session, tmp_path)
+    other = _session_client(session)
     other.operational_data("Physical Flow", "2024-01-01", "2024-02-29")
-    assert len(session.calls) == 2  # cache hits: no request, no wait
-    other._request("operators")
-    assert len(sleeps) == 2
+    assert len(session.calls) == 4
+    assert len(sleeps) == 3
     assert all(0.5 < s <= 1.0 for s in sleeps)
 
 
@@ -1293,10 +1286,10 @@ def test_version_matches_citation() -> None:
 # Live smoke test (opt in with -m live)
 # --------------------------------------------------------------------------- #
 @pytest.mark.live
-def test_live_pirineos_flows(tmp_path: Path) -> None:
+def test_live_pirineos_flows() -> None:
     """VIP Pirineos flows and Spanish zone data from the real API."""
     es_exit = "ES-TSO-0006ITP-00304exit"  # the real key; the fixtures are synthetic
-    client = EntsogClient(cache_dir=tmp_path)
+    client = EntsogClient()
     ic = client.interconnections(from_zone="ES", to_zone="FR")
     assert es_exit in set(ic["from_point_direction"])
     flows = client.physical_flows("2024-01-01", "2024-01-03", es_exit, tidy=True)
