@@ -1,9 +1,9 @@
 [project]
 name = "entsog-api"
-version = "0.1.3"
+version = "0.2.0"
 description = "Python wrapper for the ENTSOG Transparency Platform: European gas flows, nominations, allocations, capacities, interconnection points and balancing zones."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Hugo Morão", email = "132693995+hmorao95@users.noreply.github.com" }]
 keywords = ["entsog", "natural gas", "gas transmission", "physical flows", "capacity", "interconnection points", "balancing zones", "energy", "api"]
@@ -98,7 +98,7 @@ ignore-overloaded-functions = true
 # ruff
 # --------------------------------------------------------------------------- #
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 src = ["src", "tests"]
 line-length = 88
 indent-width = 4
