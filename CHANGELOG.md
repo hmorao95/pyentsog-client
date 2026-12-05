@@ -9,12 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- README section "Data and terms": the MIT License covers the code only; the
+  ENTSOG TP Terms and Conditions of Use allow downloading, storing and using
+  the data with a dated citation (art. 4.2), not redistributing it.
+- `tests/fixtures/NOTICE.md`, which states that the fixtures are synthetic.
+
 - `RATE_LIMIT`: the request limit the client enforces, one request per second.
   ENTSOG publishes no number; its terms of use (clause 4.7) forbid extraction
   that slows the platform. The README has a new "Request limits" section.
 
 ### Changed
 
+- The test fixtures are now synthetic: operator, point and EIC codes, names,
+  map positions and flow values are made up; country codes, balancing-zone
+  keys, dates and the field layout follow the API. They replace short extracts
+  of live ENTSOG answers, which the terms do not allow to be redistributed.
 - `requests_per_second` now defaults to one request per second (was two).
   `None` or `0` now means one per second instead of turning the throttle off,
   and a faster rate raises `RateLimitError` when the client is built. All

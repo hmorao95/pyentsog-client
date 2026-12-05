@@ -22,7 +22,8 @@ Layout:
 - `src/pyentsog/`: the package (`core.py` is the whole implementation;
   `__init__.py` re-exports; `__main__.py` enables `python -m`).
 - `tests/`: network-mocked pytest suite, plus one test marked `live`;
-  `tests/fixtures/` holds small answers trimmed from the live API.
+  `tests/fixtures/` holds small synthetic answers in the live API's shape
+  (see `tests/fixtures/NOTICE.md`).
 - `docs/`: Sphinx site (the Docs workflow builds it; Pages deploys only once
   the repo is public).
 - `outputs/`: default destination for CLI extracts (contents gitignored).
@@ -136,8 +137,10 @@ time.
   (`FakeEntsog.request`, which applies the endpoints' filters, gas-day date
   semantics and paging to the fixtures) by monkeypatching
   `EntsogClient._request` (the `client` fixture), or pass a `FakeSession`.
-- New fixtures: trim live answers to a few rows (and, for wide endpoints, a
-  few fields); keep them small.
+- New fixtures: synthetic only. ENTSOG's terms allow downloading, storing and
+  using its data, not redistributing it, so never commit live answers. Copy a
+  live answer's shape, replace operator, point and EIC codes, names and values
+  with made-up ones, and keep it small.
 - CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.
 - Add tests for every new behavior; keep coverage healthy.
 

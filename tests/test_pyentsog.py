@@ -1,7 +1,7 @@
 """Unit tests for :mod:`pyentsog`.
 
 The tests never touch the network. A small in-memory ENTSOG service, fed with
-trimmed answers captured from the live API (``tests/fixtures``), mimics the
+synthetic answers shaped like the live API's (``tests/fixtures``), mimics the
 endpoints' filters, gas-day date semantics and paging; it answers the client
 through :meth:`EntsogClient._request` (the single HTTP choke point), or a fake
 ``requests.Session`` is put underneath that method.
@@ -38,8 +38,8 @@ if TYPE_CHECKING:
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-ES_EXIT = "ES-TSO-0006ITP-00304exit"
-FR_ENTRY = "FR-TSO-0002ITP-00304entry"
+ES_EXIT = "ES-TSO-9001ITP-90001exit"
+FR_ENTRY = "FR-TSO-9001ITP-90001entry"
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -84,7 +84,7 @@ class FakeEntsog:
         )
         self.tables["hourly"] = _rows("operationaldatas_hour.json")
         self.tables["interruptions"] = [
-            {"periodFrom": f"2024-01-0{i}T06:00:00+01:00", "pointKey": "ITP-00304"}
+            {"periodFrom": f"2024-01-0{i}T06:00:00+01:00", "pointKey": "ITP-90001"}
             for i in range(1, 6)
         ]
 
@@ -272,7 +272,7 @@ def test_month_chunks() -> None:
 def test_small_helpers() -> None:
     """Lists, keys, directions, no-data answers and page sizes."""
     assert core._as_list(None) == []
-    assert core._as_list("ES-TSO-0006ITP-00304exit") == ["ES-TSO-0006ITP-00304exit"]
+    assert core._as_list("ES-TSO-9001ITP-90001exit") == ["ES-TSO-9001ITP-90001exit"]
     assert core._as_list(pd.Series(["a ", None, "", "b"])) == ["a", "b"]
     assert core._as_list(pd.Series(["x", pd.NA], dtype="string")) == ["x"]
     assert core._as_list([1, float("nan"), [2], [3, 4]]) == ["1", "[2]", "[3, 4]"]
@@ -318,7 +318,7 @@ def test_operators(client: EntsogClient, fake: FakeEntsog) -> None:
     assert "tso_long_name" not in frame.columns
     assert len(frame) == 3
     spain = client.operators("es")
-    assert spain["operator_key"].tolist() == ["ES-TSO-0006"]
+    assert spain["operator_key"].tolist() == ["ES-TSO-9001"]
     full = client.operators(full=True)
     assert "bm_hourly_imbalance_tolerance_is_applied" in full.columns
     assert fake.calls[0] == ("operators", {"limit": "5000", "offset": "0"})
@@ -331,7 +331,7 @@ def test_balancing_zones_and_points(client: EntsogClient) -> None:
     assert "tp_map_x" not in zones.columns
     assert "tp_map_x" in client.balancing_zones(full=True).columns
     points = client.connection_points()
-    assert set(points["point_key"]) == {"ITP-00304", "ITP-00286"}
+    assert set(points["point_key"]) == {"ITP-90001", "ITP-90002"}
     assert "is_cross_border" in points.columns
 
 
@@ -339,19 +339,19 @@ def test_interconnections(client: EntsogClient) -> None:
     """Interconnections carry point-direction keys and filter by zone and country."""
     every = client.interconnections()
     assert len(every) == 5
-    pirineos = client.interconnections(from_zone="es", to_zone="FR")
-    assert pirineos["from_point_direction"].tolist() == [ES_EXIT]
-    assert pirineos["to_point_direction"].tolist() == [FR_ENTRY]
+    es_fr = client.interconnections(from_zone="es", to_zone="FR")
+    assert es_fr["from_point_direction"].tolist() == [ES_EXIT]
+    assert es_fr["to_point_direction"].tolist() == [FR_ENTRY]
     back = client.interconnections(from_country="FR", to_country="ES")
-    assert back["from_point_direction"].tolist() == ["FR-TSO-0002ITP-00304exit"]
+    assert back["from_point_direction"].tolist() == ["FR-TSO-9001ITP-90001exit"]
     spain = client.interconnections(country="ES")
     assert len(spain) == 4
     assert client.interconnections(country="PT")["point_key"].tolist() == [
-        "ITP-00286",
-        "DIS-00001",
+        "ITP-90002",
+        "DIS-90001",
     ]
     # A side that does not exist gives a missing key, not "None..." text.
-    dis = every[every["point_key"] == "DIS-00001"].iloc[0]
+    dis = every[every["point_key"] == "DIS-90001"].iloc[0]
     assert pd.isna(dis["to_point_direction"])
     assert "valid_to" in every.columns
     assert "last_update_date_time" in client.interconnections(full=True).columns
@@ -359,17 +359,17 @@ def test_interconnections(client: EntsogClient) -> None:
 
 def test_point_directions(client: EntsogClient, fake: FakeEntsog) -> None:
     """Point directions send their filters and build the key column."""
-    frame = client.point_directions("ES-TSO-0006", "ITP-00304", has_data=True)
+    frame = client.point_directions("ES-TSO-9001", "ITP-90001", has_data=True)
     assert fake.calls[-1][1] == {
-        "operatorKey": "ES-TSO-0006",
-        "pointKey": "ITP-00304",
+        "operatorKey": "ES-TSO-9001",
+        "pointKey": "ITP-90001",
         "hasData": "1",
         "limit": "5000",
         "offset": "0",
     }
     assert frame["point_direction"].tolist() == [
-        "ES-TSO-0006ITP-00304entry",
-        "ES-TSO-0006ITP-00304exit",
+        "ES-TSO-9001ITP-90001entry",
+        "ES-TSO-9001ITP-90001exit",
     ]
     assert {"tso_country", "eu_relationship"} <= set(frame.columns)
     assert client.point_directions(has_data=False).empty
@@ -410,12 +410,12 @@ def test_operational_data_daily(client: EntsogClient, fake: FakeEntsog) -> None:
     ]
     assert len(frame) == 6
     assert frame.columns[0] == "gas_day"
-    assert frame["operator_key"].tolist() == ["ES-TSO-0006"] * 3 + ["FR-TSO-0002"] * 3
+    assert frame["operator_key"].tolist() == ["ES-TSO-9001"] * 3 + ["FR-TSO-9001"] * 3
     assert frame["gas_day"].dt.day.tolist() == [1, 2, 3, 1, 2, 3]
     assert str(frame["period_from"].dt.tz) == "UTC"
     assert frame["period_from"].iloc[0] == pd.Timestamp("2024-01-01T05:00", tz="UTC")
     assert frame["value"].dtype == "float64"
-    assert frame["value"].iloc[0] == pytest.approx(679460.0)
+    assert frame["value"].iloc[0] == pytest.approx(512340.0)
     assert "is_cam_relevant" in frame.columns
 
 
@@ -438,7 +438,7 @@ def test_operational_data_tidy(client: EntsogClient) -> None:
     assert tidy["date"].dtype == "datetime64[ns]"
     assert tidy["date"].iloc[0] == pd.Timestamp("2024-01-01")
     assert set(tidy["unit"]) == {"kWh/d"}
-    assert tidy["point_label"].iloc[0] == "VIP PIRINEOS"
+    assert tidy["point_label"].iloc[0] == "VIP NORTE"
 
 
 def test_operational_data_chunks_by_month(
@@ -446,7 +446,7 @@ def test_operational_data_chunks_by_month(
 ) -> None:
     """A long range is fetched month by month; empty months are fine."""
     frame = client.operational_data(
-        "Physical Flow", "2023-10-29", "2024-01-03", points="ITP-00304"
+        "Physical Flow", "2023-10-29", "2024-01-03", points="ITP-90001"
     )
     calls = fake.data_calls()
     assert [(c["from"], c["to"]) for c in calls] == [
@@ -455,15 +455,15 @@ def test_operational_data_chunks_by_month(
         ("2023-12-01", "2023-12-31"),
         ("2024-01-01", "2024-01-03"),
     ]
-    assert calls[0]["pointKey"] == "ITP-00304"
+    assert calls[0]["pointKey"] == "ITP-90001"
     # The stray one-hour record of 29 October is kept in the default frame...
     assert len(frame) == 8
     assert frame["value"].isna().sum() == 1
     # ...and dropped from the tidy shape, leaving one row per key.
     tidy = client.operational_data(
-        "Physical Flow", "2023-10-29", "2023-10-29", points="ITP-00304", tidy=True
+        "Physical Flow", "2023-10-29", "2023-10-29", points="ITP-90001", tidy=True
     )
-    assert tidy["value"].tolist() == [150198135.0]
+    assert tidy["value"].tolist() == [120345678.0]
 
 
 def test_operational_data_hourly(client: EntsogClient, fake: FakeEntsog) -> None:
@@ -520,14 +520,14 @@ def test_operational_data_filters_and_errors(
         ["Allocation", "allocation"],
         "2024-01-01",
         "2024-01-01",
-        operators="ES-TSO-0006",
+        operators="ES-TSO-9001",
         direction="EXIT",
     )
     assert frame.empty
     assert "gas_day" in frame.columns
     call = fake.data_calls()[-1]
     assert call["indicator"] == "Allocation"
-    assert (call["operatorKey"], call["directionKey"]) == ("ES-TSO-0006", "exit")
+    assert (call["operatorKey"], call["directionKey"]) == ("ES-TSO-9001", "exit")
     assert client.operational_data(
         "Allocation", "2024-01-01", "2024-01-01", tidy=True
     ).empty
@@ -563,7 +563,7 @@ def test_operational_data_refuses_an_empty_interconnection_column(
 ) -> None:
     """A column of interconnections() with no keys left is refused."""
     every = client.interconnections()
-    none = every[every["point_key"] == "DIS-00001"]["to_point_direction"]
+    none = every[every["point_key"] == "DIS-90001"]["to_point_direction"]
     with pytest.raises(ValueError, match="point_directions was given"):
         client.physical_flows("2024-01-01", "2024-01-01", point_directions=none)
     assert not fake.data_calls()
@@ -610,7 +610,7 @@ def test_aggregated_data(client: EntsogClient, fake: FakeEntsog) -> None:
         "2024-01-01",
         zones="ES",
         countries="es",
-        operators="ES-TSO-0006",
+        operators="ES-TSO-9001",
         direction="exit",
         adjacent_systems="TransmissionFR----------",
         indicators="physical flow",
@@ -620,7 +620,7 @@ def test_aggregated_data(client: EntsogClient, fake: FakeEntsog) -> None:
         "indicator": "Physical Flow",
         "bzKey": "ES---------",
         "countryKey": "ES",
-        "operatorKey": "ES-TSO-0006",
+        "operatorKey": "ES-TSO-9001",
         "adjacentSystemsKey": "TransmissionFR----------",
         "directionKey": "exit",
         "periodType": "day",
@@ -629,7 +629,7 @@ def test_aggregated_data(client: EntsogClient, fake: FakeEntsog) -> None:
         "limit": "5000",
         "offset": "0",
     }
-    assert frame["value"].tolist() == [679460.0]
+    assert frame["value"].tolist() == [512340.0]
     assert frame["gas_day"].iloc[0] == pd.Timestamp("2024-01-01")
     assert frame["count_point_presents"].iloc[0] == "1"
 
@@ -698,7 +698,7 @@ def test_query(client: EntsogClient, fake: FakeEntsog) -> None:
     """Any endpoint is read into a snake_case frame."""
     frame = client.query(
         "/Interruptions/",
-        {"pointKey": "ITP-00304", "lang": ["en", "fr"], "page": 1, "skip": None},
+        {"pointKey": "ITP-90001", "lang": ["en", "fr"], "page": 1, "skip": None},
     )
     assert list(frame.columns) == ["period_from", "point_key"]
     assert len(frame) == 5
@@ -1035,11 +1035,11 @@ def test_update_csv_cycle(
     stored = pd.read_csv(path)
     assert len(stored) == 7
     revised = stored[
-        (stored["date"] == "2024-01-02") & (stored["operator_key"] == "ES-TSO-0006")
+        (stored["date"] == "2024-01-02") & (stored["operator_key"] == "ES-TSO-9001")
     ]
     assert revised["value"].tolist() == [5.0]
     # Sorted by the tidy dims, then date.
-    assert stored["operator_key"].tolist() == ["ES-TSO-0006"] * 4 + ["FR-TSO-0002"] * 3
+    assert stored["operator_key"].tolist() == ["ES-TSO-9001"] * 4 + ["FR-TSO-9001"] * 3
     assert stored["date"].iloc[0] == "2023-10-29"
 
 
@@ -1069,10 +1069,10 @@ def cli(client: EntsogClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 def test_cli_reference(cli: Any, tmp_path: Path) -> None:
     """Reference commands print tables or write files."""
     assert "Wobbe Index" in fire.Fire(cli, command=["indicators"])
-    assert "Enagas" in fire.Fire(cli, command=["operators", "--country", "ES"])
+    assert "Alfagas" in fire.Fire(cli, command=["operators", "--country", "ES"])
     assert "bz_eic_code" in fire.Fire(cli, command=["balancing-zones"])
     assert "tp_map_x" in fire.Fire(cli, command=["balancing-zones", "--full"])
-    assert "VIP PIRINEOS" in fire.Fire(cli, command=["connection-points"])
+    assert "VIP NORTE" in fire.Fire(cli, command=["connection-points"])
     text = fire.Fire(
         cli, command=["interconnections", "--from-zone", "ES", "--to-zone", "FR"]
     )
@@ -1082,7 +1082,7 @@ def test_cli_reference(cli: Any, tmp_path: Path) -> None:
     assert status == f"Wrote 5 rows -> {Path('outputs') / 'ic.csv'}"
     assert "valid_from" in (tmp_path / "outputs" / "ic.csv").read_text("utf-8")
     text = fire.Fire(
-        cli, command=["point-directions", "--point", "ITP-00304", "--has-data"]
+        cli, command=["point-directions", "--point", "ITP-90001", "--has-data"]
     )
     assert FR_ENTRY in text
 
@@ -1101,7 +1101,7 @@ def test_cli_operational(cli: Any, fake: FakeEntsog, tmp_path: Path) -> None:
             f"{ES_EXIT},{FR_ENTRY}",
         ],
     )
-    assert "679460.0" in text
+    assert "512340.0" in text
     assert "tso_eic_code" not in text
     call = fake.data_calls()[-1]
     assert call["indicator"] == "Physical Flow,Nomination"
@@ -1125,7 +1125,7 @@ def test_cli_operational(cli: Any, fake: FakeEntsog, tmp_path: Path) -> None:
             "--start",
             "2024",
             "--points",
-            "ITP-00304",
+            "ITP-90001",
             "--period-type",
             "HOUR",
             "--end",
@@ -1190,15 +1190,15 @@ def test_cli_zone_and_query(cli: Any, fake: FakeEntsog) -> None:
             "query",
             "interruptions",
             "--params",
-            "pointKey=ITP-00304;from=2024-01-01",
+            "pointKey=ITP-90001;from=2024-01-01",
             "--max-rows",
             "2",
         ],
     )
-    assert "ITP-00304" in text
-    assert fake.calls[-1][1]["pointKey"] == "ITP-00304"
+    assert "ITP-90001" in text
+    assert fake.calls[-1][1]["pointKey"] == "ITP-90001"
     assert fake.calls[-1][1]["from"] == "2024-01-01"
-    assert "ITP-00304" in fire.Fire(cli, command=["query", "interruptions"])
+    assert "ITP-90001" in fire.Fire(cli, command=["query", "interruptions"])
 
 
 def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEntsog) -> None:
@@ -1295,10 +1295,11 @@ def test_version_matches_citation() -> None:
 @pytest.mark.live
 def test_live_pirineos_flows(tmp_path: Path) -> None:
     """VIP Pirineos flows and Spanish zone data from the real API."""
+    es_exit = "ES-TSO-0006ITP-00304exit"  # the real key; the fixtures are synthetic
     client = EntsogClient(cache_dir=tmp_path)
     ic = client.interconnections(from_zone="ES", to_zone="FR")
-    assert ES_EXIT in set(ic["from_point_direction"])
-    flows = client.physical_flows("2024-01-01", "2024-01-03", ES_EXIT, tidy=True)
+    assert es_exit in set(ic["from_point_direction"])
+    flows = client.physical_flows("2024-01-01", "2024-01-03", es_exit, tidy=True)
     assert flows["date"].tolist() == list(pd.date_range("2024-01-01", "2024-01-03"))
     assert set(flows["unit"]) == {"kWh/d"}
     zone = client.aggregated_data(

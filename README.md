@@ -377,16 +377,34 @@ If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
 > Morão, H. (2026). *entsog-api* (v0.1.3) [Software].
 > https://github.com/hmorao95/entsog-api
 
-Please also credit the data source: ENTSOG Transparency Platform
-(transparency.entsog.eu), with the data published by the transmission system
-operators.
+Please also credit the data source in the form ENTSOG's terms require (see
+[Data and terms](#data-and-terms)): "ENTSOG TP [section] [DD-MM-YYYY]
+https://transparency.entsog.eu/". The data are published by the transmission
+system operators.
 
-## Data source & license
+## Data and terms
+
+The MIT License covers this code only, not the data.
 
 Data: European Network of Transmission System Operators for Gas (ENTSOG),
 [Transparency Platform](https://transparency.entsog.eu/); the operators
-publish their own data there. Check the platform's terms of use before
-redistributing extracts.
+publish their own data there. Use is governed by the
+[ENTSOG TP Terms and Conditions of Use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
+(TRA0285-16, 8 February 2016; read 5 December 2026):
 
-This wrapper code is released under the MIT License. It is an independent
-project and is not affiliated with or endorsed by ENTSOG.
+- All rights in the content belong to ENTSOG, its members or the credited
+  provider; rights are reserved unless the terms say otherwise (art. 3.1).
+- You may download, store and use the content, keeping any copyright and
+  proprietary notices (art. 4.1). The terms grant no right to redistribute
+  it: do not commit or share downloaded extracts without ENTSOG's permission
+  (info@entsog.eu).
+- Cite the source, the section and the download date (art. 4.2):
+  "ENTSOG TP [title of the section] [DD-MM-YYYY] https://transparency.entsog.eu/".
+- No automatic extraction or other use that reduces the platform's
+  performance; ENTSOG may block users who download 7.5 times more than the
+  average user (art. 4.7). See [Request limits](#request-limits).
+
+The files in `tests/fixtures/` are synthetic: made-up codes, names and values
+in the API's shape (see `tests/fixtures/NOTICE.md`).
+
+This project is independent and not affiliated with or endorsed by ENTSOG.
