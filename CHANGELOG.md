@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   v0.2.10): the throttle enforces `RATE_LIMIT` as a ceiling shared by every
   client, and a 429 or 503 `Retry-After` of up to 120 s is now waited out in
   full (it was cut to 30 s).
+- Contributor tooling only: `CLAUDE.md` now just points to `AGENTS.md`, which
+  gains "Writing for human readers" and "Code review" sections; an
+  `.editorconfig` and a pull-request template are added. The pre-commit hooks
+  are pinned to commit SHAs and also validate `pyproject.toml`, check `uv.lock`
+  and lint the workflows (zizmor, actionlint, check-github-workflows).
 
 ### Removed
 
@@ -56,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   [v0.2.10](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.10) (was
   v0.2.9): a cached answer whose file time is ahead of the clock is now
   fetched again instead of being served as fresh.
+
+### Security
+
+- The workflows pin every action to a commit SHA, check out without keeping
+  the token, and run with read-only permissions unless a job needs more.
+  Dependabot waits seven days before proposing a new release.
 
 ## [0.1.3] - 2026-11-18
 
