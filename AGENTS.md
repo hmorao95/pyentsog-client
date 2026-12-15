@@ -29,7 +29,7 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.5,<0.6` in `pyproject.toml`: the package logger, the CLI log
+required from PyPI as `wrapkit>=0.6,<0.7` in `pyproject.toml`: the package logger, the CLI log
 handlers and the `main()` runner, retries and the throttle, the User-Agent, period parsing, the tidy
 frame and polars conversion, the incremental helpers (`read_existing`,
 `select_new`, `upsert`), the file writer and the Fire helpers. Fix shared bugs
