@@ -61,10 +61,9 @@ uv run entsog-api physical-flows --start 2024 --end 2024 --point-directions ES-T
 A bare output filename is written into the repo's `outputs/` folder (its
 contents are gitignored). Pass a path with a directory to write elsewhere.
 
-The package is not on PyPI. It depends on
-[wrapkit](https://github.com/hmorao95/wrapkit), which is installed from GitHub
-by tag, so install it from a clone (as above) or from GitHub. The import name
-is `pyentsog`.
+The package is not on PyPI, so install it from a clone (as above) or from
+GitHub. Its shared plumbing, [wrapkit](https://github.com/hmorao95/wrapkit),
+comes from PyPI. The import name is `pyentsog`.
 
 ## Usage from Python
 

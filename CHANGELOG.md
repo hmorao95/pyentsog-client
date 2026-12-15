@@ -64,6 +64,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Security
 
+- Requires wrapkit 0.5 from PyPI (was v0.3.1, installed from GitHub by tag),
+  which carries wrapkit 0.4.1's security fixes. Excel output (`to_excel` and
+  `--out` with `.xlsx`) stored text starting with `=` from the API as a live
+  formula, which ran when the file was opened; it is now stored as text, in
+  cells and headers. An unexpected CLI error printed its traceback in clear;
+  it is now masked like the log and exits 1. A message logged by a child
+  logger reached the console and `--log-file` without the package's
+  redaction.
 - The workflows pin every action to a commit SHA, check out without keeping
   the token, and run with read-only permissions unless a job needs more.
   Dependabot waits seven days before proposing a new release.

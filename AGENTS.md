@@ -29,11 +29,11 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-pinned by git tag in `pyproject.toml`: the package logger, the CLI log
+required from PyPI as `wrapkit>=0.5,<0.6` in `pyproject.toml`: the package logger, the CLI log
 handlers and the `main()` runner, retries and the throttle, the User-Agent, period parsing, the tidy
 frame and polars conversion, the incremental helpers (`read_existing`,
 `select_new`, `upsert`), the file writer and the Fire helpers. Fix shared bugs
-there, release a tag, then bump the pin here.
+there, release a new version, then raise the pin here.
 
 What stays here: the indicator lists and their spellings, the two datasets
 (`DATASETS`: endpoints, tidy dims and upsert keys), the snake_case conversion
@@ -180,6 +180,6 @@ time.
   version; bump the version in `pyproject.toml`, `CITATION.cff`, the README
   citation and `uv.lock` (`uv lock`); commit, push, wait for CI; then
   `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- Releases are GitHub releases only: the package is not on PyPI (it depends on
-  wrapkit by git tag), so a GitHub release does **not** publish anywhere.
+- Releases are GitHub releases only: the package is not on PyPI, so a GitHub
+  release does **not** publish anywhere.
   `.github/workflows/publish.yml` runs only by hand.
