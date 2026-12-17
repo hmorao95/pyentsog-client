@@ -43,8 +43,10 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.7,<0.8` in `pyproject.toml`: the package logger, the CLI log
-handlers and the `main()` runner, retries and the throttle, the User-Agent, period parsing, the tidy
+required from PyPI as `wrapkit>=0.7,<0.8` in `pyproject.toml`: the client base class
+(`wrapkit.client.BaseClient`: the session, `close` and `with`, the User-Agent,
+the timeout, the throttle and the retries), the package logger, the CLI log
+handlers and the `main()` runner, period parsing, the tidy
 frame and polars conversion, the incremental helpers (`read_existing`,
 `select_new`, `upsert`), the file writer and the Fire helpers. Fix shared bugs
 there, release a new version, then raise the pin here.
@@ -56,6 +58,14 @@ as `tSOCountry`, then wrapkit's `snake(..., acronyms=True)`), gas-day bounds
 and month chunks, paging on the raw page counts, the "No result found" and
 error-page handling, the reference-data column lists and filters, the tidy
 mapping (`_to_tidy`) and the CLI commands.
+
+`EntsogClient` declares its settings as `BaseClient` class attributes
+(`RATE_LIMIT` under the `transparency.entsog.eu` throttle key, the retry
+statuses 429/502/503/504 with a 2 s back-off, `force_user_agent = False` so a
+caller's session keeps its own User-Agent) and overrides two documented hooks:
+`_check` (the short error messages; "No result found" passes) and
+`_repr_fields` (`repr` shows `chunk_months`). The client never passes a
+`cache_dir`, so wrapkit's opt-in cache stays off.
 
 ## Setup
 
@@ -133,7 +143,8 @@ time.
 - **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff `EM`).
 - **HTTP**: every request goes through the single `EntsogClient._request`
-  choke point, which handles retries and error messages. Tests mock
+  choke point, which sends it with `BaseClient._send` (throttle, retries,
+  the DEBUG request line, `_check`'s error messages). Tests mock
   that method (or put a fake session underneath); never hit the network in the
   default test run.
 - **No cache**: the client keeps no disk cache of API answers (owner

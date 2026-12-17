@@ -11,6 +11,7 @@ import pandas as pd
 import polars as pl
 import pytest
 from wrapkit.http import RateLimitError, Throttle
+from wrapkit.testing import FakeSession as WrapkitSession
 
 from fakes import (
     ES_EXIT,
@@ -431,13 +432,55 @@ def test_request_always_asks_the_api() -> None:
     assert len(session.calls) == 3
 
 
-def test_default_session_and_repr() -> None:
-    """Default session and repr."""
+def test_default_session_and_repr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client's own session sends its User-Agent; repr and validation."""
     client = EntsogClient()
-    assert "entsog-api" in str(client.session.headers["User-Agent"])
-    assert repr(client).endswith("chunk_months=1)")
+    sent: list[dict[str, Any]] = []
+
+    def get(url: str, **kwargs: Any) -> FakeResponse:
+        sent.append({"url": url, **kwargs})
+        return FakeResponse(200, {"meta": {}, "x": []})
+
+    monkeypatch.setattr(client.session, "get", get)
+    client._request("operators")
+    agent = sent[0]["headers"]["User-Agent"]
+    assert "entsog-api/" in agent
+    assert agent.endswith("+https://github.com/hmorao95/entsog-api)")
+    assert sent[0]["timeout"] == pytest.approx(90.0)
+    assert repr(client) == "EntsogClient(chunk_months=1)"
+    assert repr(EntsogClient(chunk_months=3)) == "EntsogClient(chunk_months=3)"
     with pytest.raises(ValueError, match="chunk_months"):
         EntsogClient(chunk_months=0)
+
+
+def test_callers_session_keeps_its_user_agent() -> None:
+    """A session with its own User-Agent keeps it (force_user_agent is off)."""
+    session = FakeSession(FakeResponse(200, {"meta": {}, "x": []}))
+    session.headers["User-Agent"] = "custom/1.0"
+    client = session_client(session)
+    client._request("operators")
+    assert "User-Agent" not in session.calls[0].get("headers", {})
+
+
+def test_stock_user_agent_is_replaced() -> None:
+    """A session with only the python-requests User-Agent sends the client's."""
+    session = FakeSession(FakeResponse(200, {"meta": {}, "x": []}))
+    session.headers["User-Agent"] = "python-requests/2.32.0"
+    client = session_client(session)
+    client._request("operators")
+    assert "entsog-api/" in session.calls[0]["headers"]["User-Agent"]
+
+
+def test_close_keeps_a_callers_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``with`` closes the client's own session, never one passed in."""
+    session = WrapkitSession()
+    with EntsogClient(session=session):
+        pass
+    assert not session.closed
+    closed: list[bool] = []
+    with EntsogClient() as client:
+        monkeypatch.setattr(client.session, "close", lambda: closed.append(True))
+    assert closed == [True]
 
 
 def test_http_errors_are_short() -> None:

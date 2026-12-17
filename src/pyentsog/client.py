@@ -63,23 +63,17 @@ from __future__ import annotations
 
 import re  # Field-name casing, endpoint names and error pages.
 from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 
 import pandas as pd  # The tabular data type returned throughout.
-import requests  # HTTP client for the ENTSOG API.
 
-# Shared plumbing of the wrappers (logging, retries, frames, CLI).
+# Shared plumbing of the wrappers (the client base, logging, retries, frames, CLI).
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import (
-    RateLimit,
-    RetryPolicy,
-    Throttle,
-    get_with_retries,
-    user_agent,
-)
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.incremental import read_existing, select_new, upsert
 from wrapkit.io import write_frame
-from wrapkit.log import loggable, package_logger
+from wrapkit.log import package_logger
 
 from pyentsog.frames import (
     _INTERCONNECTION_COLUMNS,
@@ -122,6 +116,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
     import polars as pl
+    import requests
     from wrapkit.io import FrameFormat
 
     from pyentsog.models import Dataset, PeriodType
@@ -152,9 +147,6 @@ RATE_LIMIT = RateLimit(
 # Throttle key: every client in this process shares one request budget.
 _RATE_KEY = "transparency.entsog.eu"
 
-# Browser-like User-Agent naming this project.
-_USER_AGENT = user_agent("entsog-api", "0.1", "https://github.com/hmorao95/entsog-api")
-
 # Rows asked for per page. Pages of this size answer in a couple of seconds,
 # well inside the platform's 60-second limit.
 _PAGE_SIZE = 5_000
@@ -166,6 +158,10 @@ _MAX_PAGES = 1_000
 # answers a query that is too heavy with a 500 page, and repeating it would
 # only add load.
 _RETRY_STATUSES = frozenset({429, 502, 503, 504})
+
+# Retries with exponential back-off from 2 s; the ``max_retries`` argument sets
+# their number.
+_RETRY_POLICY = RetryPolicy(statuses=_RETRY_STATUSES, backoff=2.0)
 
 
 # An endpoint name: letters only (``operationaldatas``, ``cmpAuctions``).
@@ -228,7 +224,7 @@ def _error_text(resp: requests.Response) -> str:
 # --------------------------------------------------------------------------- #
 # Client
 # --------------------------------------------------------------------------- #
-class EntsogClient:
+class EntsogClient(BaseClient):
     """
     Client for the ENTSOG Transparency Platform API.
 
@@ -237,7 +233,8 @@ class EntsogClient:
     zone time series into typed DataFrames, chunking long date ranges by
     month and paging within each chunk. Retries and a request throttle are
     handled internally; nothing is cached, so every call asks the API. No API key is
-    needed.
+    needed. The session, User-Agent, timeout, throttle and retries come from
+    :class:`wrapkit.client.BaseClient`.
 
     Args:
         timeout (float): Per-request timeout in seconds. The platform stops
@@ -252,7 +249,23 @@ class EntsogClient:
         chunk_months (int): Calendar months per request for time series;
             ENTSOG recommends monthly windows.
         session (requests.Session | None): Optional pre-configured session.
+            A session given with its own User-Agent keeps it.
     """
+
+    distribution = _DIST
+    project_url = "https://github.com/hmorao95/entsog-api"
+    default_base_url = BASE_URL
+    default_timeout = 90.0
+    rate_limit = RATE_LIMIT
+    throttle_key = _RATE_KEY
+    retry_policy = _RETRY_POLICY
+    logger = _log
+    # A session passed in with its own User-Agent keeps it, as it always has;
+    # the client's User-Agent replaces only the stock ``python-requests`` one.
+    force_user_agent = False
+    # Answers are decoded as requests decides (their charset, else a guess),
+    # as before.
+    response_encoding = None
 
     def __init__(
         self,
@@ -282,31 +295,58 @@ class EntsogClient:
         if chunk_months < 1:
             msg = f"chunk_months must be at least 1, got {chunk_months}."
             raise ValueError(msg)
-        self.timeout = timeout
         self.chunk_months = chunk_months
-        self._policy = RetryPolicy(
-            max_retries=max_retries, statuses=_RETRY_STATUSES, backoff=2.0
-        )
-        if session is None:
-            session = requests.Session()
-            session.headers["User-Agent"] = _USER_AGENT
-        self.session = session
-        self._throttle = Throttle(
-            requests_per_second, _log, limit=RATE_LIMIT, key=_RATE_KEY
+        # BaseClient owns the session (closed by close() and ``with`` when it
+        # created it), the User-Agent and the throttle: one per host, shared
+        # by every client in the process, gating every attempt.
+        super().__init__(
+            timeout=timeout,
+            session=session,
+            requests_per_second=requests_per_second,
+            max_retries=max_retries,
         )
 
-    def __repr__(self) -> str:
+    @override
+    def _repr_fields(self) -> dict[str, object]:
         """
-        Describe the client.
+        Return what ``repr`` shows: ``EntsogClient(chunk_months=...)``.
 
         Returns:
-            str: ``EntsogClient(chunk_months=...)``.
+            dict[str, object]: ``chunk_months`` alone.
         """
-        return f"EntsogClient(chunk_months={self.chunk_months})"
+        return {"chunk_months": self.chunk_months}
 
     # ------------------------------------------------------------------ #
     # HTTP
     # ------------------------------------------------------------------ #
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """
+        Turn an HTTP error into a short message; "No result found" passes.
+
+        The "No result found" 404 is not an error: :meth:`_request` reads it
+        as an empty answer.
+
+        Args:
+            resp (requests.Response): The answer.
+            label (str): The endpoint.
+
+        Raises:
+            RuntimeError: If the API answers with an HTTP error.
+        """
+        if resp.status_code < 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
+            return
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        if _is_no_data(body):
+            return
+        msg = f"ENTSOG API error (HTTP {resp.status_code}) for {label}: {_error_text(resp)}"
+        if resp.status_code == 500:  # ruff: ignore[magic-value-comparison] - the "query too heavy" page
+            msg += " (narrow the query: point directions, a shorter range, fewer indicators)"
+        raise RuntimeError(msg)
+
     def _request(
         self, endpoint: str, params: Sequence[tuple[str, str]] = ()
     ) -> dict[str, Any] | None:
@@ -330,18 +370,9 @@ class EntsogClient:
             RuntimeError: If the API answers with an HTTP error or something
                 other than a JSON object.
         """
-        url = f"{BASE_URL}/{endpoint}"
-        _log.debug("GET %s %s", endpoint, loggable(params, ()))
-        resp = get_with_retries(
-            self.session,
-            url,
-            policy=self._policy,
-            throttle=self._throttle,
-            logger=_log,
-            label=endpoint,
-            params=list(params),
-            timeout=self.timeout,
-        )
+        # BaseClient's _send throttles, retries, logs the request line and
+        # runs _check, which raises for an HTTP error.
+        resp = self._send("GET", endpoint, params=list(params), label=endpoint)
         payload: dict[str, Any] | None
         try:
             body = resp.json()
@@ -349,11 +380,6 @@ class EntsogClient:
             body = None
         if _is_no_data(body):
             payload = None
-        elif resp.status_code >= 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
-            msg = f"ENTSOG API error (HTTP {resp.status_code}) for {endpoint}: {_error_text(resp)}"
-            if resp.status_code == 500:  # ruff: ignore[magic-value-comparison] - the "query too heavy" page
-                msg += " (narrow the query: point directions, a shorter range, fewer indicators)"
-            raise RuntimeError(msg)
         elif isinstance(body, dict):
             payload = body
         else:
