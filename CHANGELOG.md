@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`
   workbook under it.
+- Code moved to the standard wrapper layout: `core.py` is split into
+  `cli.py` (the CLI), `client.py` (`EntsogClient`), `models.py` (`Dataset`,
+  `DATASETS`), `indicators.py`, `parsing.py` and `frames.py`, and
+  `__version__` is defined in `pyentsog/__init__.py`. The console script
+  now targets `pyentsog.cli:cli`, which also writes UTF-8 when its output is
+  piped. Public imports from `pyentsog` are unchanged; `pyentsog.core` is
+  gone.
 - **Breaking:** Python 3.12 is now the minimum supported version (3.10
   reached end of life in October 2026); 3.10 and 3.11 users keep the last
   release that supports them. CI runs on 3.12.

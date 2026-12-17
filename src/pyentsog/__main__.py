@@ -1,14 +1,10 @@
 """
-Module entry point enabling ``python -m pyentsog``.
+Run the command-line interface as ``python -m pyentsog``.
 
-Running the package as a module delegates to :func:`pyentsog.core.main`, which
-launches the Fire-generated command-line interface, the same as the
-``entsog-api`` console script.
+The ``entsog-api`` console script runs the same :func:`pyentsog.cli.cli`.
 """
 
-from __future__ import annotations
-
-from pyentsog.core import main
+from pyentsog.cli import cli
 
 if __name__ == "__main__":
-    main()
+    cli()

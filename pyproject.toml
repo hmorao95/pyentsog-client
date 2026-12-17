@@ -26,7 +26,9 @@ Repository = "https://github.com/hmorao95/entsog-api"
 "Data source" = "https://transparency.entsog.eu/"
 
 [project.scripts]
-entsog-api = "pyentsog.core:main"
+# cli(), not main() directly: the console-script wrapper passes the entry
+# point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
+entsog-api = "pyentsog.cli:cli"
 
 [dependency-groups]
 dev = [

@@ -1,10 +1,12 @@
 # entsog-api
 
 [![CI](https://github.com/hmorao95/entsog-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/entsog-api/actions/workflows/ci.yml)
+[![Docs](https://github.com/hmorao95/entsog-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/entsog-api/actions/workflows/docs.yml)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
+[![zizmor](https://img.shields.io/badge/%F0%9F%8C%88-zizmor-white?labelColor=white)](https://zizmor.sh/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -321,6 +323,54 @@ uv run entsog-api update-csv spain.csv aggregated --zones ES --start 2020 --log-
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
 CLI quiet) or `error`. When a command fails, the full traceback goes to the log
 (visible with `--log-level debug`, always kept in `--log-file`).
+
+## Layout
+
+<!-- docs-layout-start -->
+
+The package follows the [layout shared by every wrapkit-based
+wrapper](https://github.com/hmorao95/wrapkit#wrapper-layout): `client.py` is
+the only module that makes HTTP requests and `cli.py` holds the command line
+and its entry point `pyentsog.cli:cli`.
+
+```text
+src/pyentsog/
+  __init__.py         Public package interface for `pyentsog`.
+  __main__.py         Run the command-line interface as `python -m pyentsog`.
+  cli.py              Command-line interface of `pyentsog`, built with
+                      python-fire.
+  client.py           Client and helpers for the ENTSOG Transparency Platform
+                      API.
+  frames.py           Shape API rows into frames; no HTTP.
+  indicators.py       The ENTSOG indicators, spelled as the API expects; no
+                      HTTP.
+  models.py           Typed records of `pyentsog`: the time-series datasets and
+                      the period type.
+  parsing.py          Pure helpers that read the ENTSOG API's answers and the
+                      caller's filters; no HTTP.
+tests/
+  conftest.py         Shared pytest fixtures.
+  fakes.py            A fake ENTSOG service and a fake HTTP session for the
+                      tests.
+  test_cli.py         Tests for `pyentsog.cli`; the network is faked
+                      throughout.
+  test_client.py      Tests for `pyentsog.client`; the network is faked
+                      throughout.
+  test_frames.py      Tests for `pyentsog.frames`: typed frames and the tidy
+                      shape; no network.
+  test_indicators.py  Tests for `pyentsog.indicators`.
+  test_init.py        Tests for the package interface: exports and versions.
+  test_live.py        Live smoke test against the real ENTSOG API (run with
+                      `pytest -m live`).
+  test_main.py        Tests for `python -m pyentsog`.
+  test_models.py      Tests for `pyentsog.models`.
+  test_parsing.py     Tests for `pyentsog.parsing`; no network.
+  fixtures/           Recorded or synthetic answers; NOTICE.md gives their
+                      source.
+docs/                 Sphinx site.
+```
+
+<!-- docs-layout-end -->
 
 ## Development
 

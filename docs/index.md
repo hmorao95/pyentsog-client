@@ -31,6 +31,7 @@ from pyentsog import EntsogClient
 :maxdepth: 2
 :caption: Reference
 
+layout
 api
 changelog
 ```

@@ -1,0 +1,249 @@
+"""
+Shape API rows into frames; no HTTP.
+
+The column lists say what the reference lists keep unless ``full=True``;
+the helpers build the ``pointDirection`` keys, the local gas day, the typed
+time-series frame and its tidy shape.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import pandas as pd  # The tabular data type returned throughout.
+
+# Shared plumbing of the wrappers (logging, retries, frames, CLI).
+from wrapkit.frames import tidy_frame
+
+from pyentsog.parsing import _frame
+
+if TYPE_CHECKING:
+    # Imported only for type checking; these names are used purely in annotations.
+    from collections.abc import Mapping, Sequence
+
+    from pyentsog.models import Dataset
+
+
+# A gas day starts at 06:00 Central European (summer) time, the wall-clock
+# time in which the API writes its periods.
+_GAS_DAY_START = pd.Timedelta(hours=6)
+
+
+# --------------------------------------------------------------------------- #
+# Reference lists: the columns kept unless full=True
+# --------------------------------------------------------------------------- #
+_OPERATOR_COLUMNS = (
+    "operator_key",
+    "operator_label",
+    "operator_label_long",
+    "operator_country_key",
+    "operator_country_label",
+    "operator_type_label",
+    "operator_type_label_long",
+    "tso_eic_code",
+    "tso_display_name",
+    "membership_label",
+    "gas_day_start_hour",
+    "last_update_date_time",
+)
+
+_ZONE_COLUMNS = (
+    "bz_key",
+    "bz_label",
+    "bz_label_long",
+    "bz_eic_code",
+    "bz_manager_key",
+    "bz_manager_label",
+    "is_deactivated",
+    "replaced_by",
+    "replaced_since",
+)
+
+_POINT_COLUMNS = (
+    "point_key",
+    "point_label",
+    "point_type",
+    "commercial_type",
+    "infrastructure_label",
+    "is_cross_border",
+    "eu_crossing",
+    "is_interconnection",
+    "is_import",
+    "import_from_country_key",
+    "has_virtual_point",
+    "virtual_point_key",
+    "virtual_point_label",
+    "has_data",
+    "is_planned",
+    "is_invalid",
+    "point_eic_code",
+)
+
+_INTERCONNECTION_COLUMNS = (
+    "point_key",
+    "point_label",
+    "from_country_key",
+    "from_bz_key",
+    "from_bz_label",
+    "from_operator_key",
+    "from_operator_label",
+    "from_direction_key",
+    "from_point_direction",
+    "from_has_data",
+    "to_country_key",
+    "to_bz_key",
+    "to_bz_label",
+    "to_operator_key",
+    "to_operator_label",
+    "to_direction_key",
+    "to_point_direction",
+    "to_has_data",
+    "from_infrastructure_type_label",
+    "to_infrastructure_type_label",
+    "valid_from",
+    "valid_to",
+    "is_invalid",
+)
+
+_POINT_DIRECTION_COLUMNS = (
+    "point_key",
+    "point_label",
+    "operator_key",
+    "operator_label",
+    "direction_key",
+    "point_direction",
+    "has_data",
+    "tso_eic_code",
+    "tso_item_identifier",
+    "tso_country",
+    "tso_balancing_zone",
+    "adjacent_operator_key",
+    "adjacent_country",
+    "adjacent_zones",
+    "cross_border_point_type",
+    "eu_relationship",
+    "point_type",
+    "valid_from",
+    "valid_to",
+)
+
+
+def _point_direction(
+    frame: pd.DataFrame, operator: str, point: str, direction: str
+) -> pd.Series[Any]:
+    """
+    Build the ``pointDirection`` key: operator, point and direction run together.
+
+    Args:
+        frame (pd.DataFrame): The reference rows.
+        operator (str): Column holding the operator key.
+        point (str): Column holding the point key.
+        direction (str): Column holding ``entry`` or ``exit``.
+
+    Returns:
+        pd.Series[Any]: Keys such as ``ES-TSO-0006ITP-00304exit``; missing when
+        a part is missing.
+    """
+    parts = frame.reindex(columns=[operator, point, direction]).astype("string")
+    return parts[operator] + parts[point] + parts[direction]
+
+
+def _keep(frame: pd.DataFrame, columns: Sequence[str], *, full: bool) -> pd.DataFrame:
+    """
+    Keep the curated reference columns that are present, unless ``full``.
+
+    Args:
+        frame (pd.DataFrame): The full reference frame.
+        columns (Sequence[str]): The curated columns, in order.
+        full (bool): Return every column instead.
+
+    Returns:
+        pd.DataFrame: The frame with a fresh index.
+    """
+    if not full:
+        frame = frame[[c for c in columns if c in frame.columns]]
+    return frame.reset_index(drop=True)
+
+
+def _local_gas_day(period_from: pd.Series[Any]) -> pd.Series[Any]:
+    """
+    Return the gas day of each period start.
+
+    The API writes times in Central European (summer) time, and a gas day runs
+    from 06:00 to 06:00 local time, so the gas day is the date of the local
+    start time six hours earlier.
+
+    Args:
+        period_from (pd.Series[Any]): ISO times such as
+            ``2024-01-01T06:00:00+01:00``.
+
+    Returns:
+        pd.Series[Any]: The gas days, ``datetime64[ns]`` at midnight.
+    """
+    local = pd.to_datetime(
+        period_from.astype("string").str.slice(0, 19),
+        errors="coerce",
+        format="%Y-%m-%dT%H:%M:%S",
+    )
+    return (local - _GAS_DAY_START).dt.normalize().astype("datetime64[ns]")
+
+
+def _data_frame(rows: Sequence[Mapping[str, Any]], spec: Dataset) -> pd.DataFrame:
+    """
+    Type the rows of a time-series answer.
+
+    Adds a ``gas_day`` column first; ``period_from``, ``period_to`` and
+    ``last_update_date_time`` become UTC timestamps and ``value`` float. Rows
+    are sorted by the dataset's keys and period start.
+
+    Args:
+        rows (Sequence[Mapping[str, Any]]): The decoded rows.
+        spec (Dataset): The dataset they belong to.
+
+    Returns:
+        pd.DataFrame: The typed rows.
+    """
+    frame = _frame(rows)
+    base = ["period_from", "period_to", *spec.dims, "value", "unit"]
+    for col in base:
+        if col not in frame.columns:
+            frame[col] = pd.Series(pd.NA, index=frame.index, dtype="object")
+    frame.insert(0, "gas_day", _local_gas_day(frame["period_from"]))
+    for col in ("period_from", "period_to", "last_update_date_time"):
+        if col in frame.columns:
+            frame[col] = pd.to_datetime(
+                frame[col], utc=True, errors="coerce", format="ISO8601"
+            )
+    frame["value"] = pd.to_numeric(frame["value"], errors="coerce").astype("float64")
+    order = [*spec.keys, "period_from"]
+    return frame.sort_values(order, kind="stable").reset_index(drop=True)
+
+
+def _to_tidy(frame: pd.DataFrame, spec: Dataset, period_type: str) -> pd.DataFrame:
+    """
+    Reshape typed rows to the tidy long shape.
+
+    ``date`` is the gas day for daily data and the hour's start in UTC
+    (timezone-naive) for hourly data. Rows without a value (exemptions and
+    the platform's stray one-hour records) are dropped; if a key still
+    repeats, the most recently updated row wins.
+
+    Args:
+        frame (pd.DataFrame): Rows from :func:`_data_frame`.
+        spec (Dataset): Their dataset.
+        period_type (str): ``day`` or ``hour``.
+
+    Returns:
+        pd.DataFrame: ``date``, the dataset's dims, ``value``, ``unit``.
+    """
+    data = frame.dropna(subset=["value"])
+    date = (
+        data["period_from"].dt.tz_convert("UTC").dt.tz_localize(None)
+        if period_type == "hour"
+        else data["gas_day"]
+    )
+    data = data.assign(date=date)
+    if "last_update_date_time" in data.columns:
+        data = data.sort_values("last_update_date_time", kind="stable")
+    data = data.drop_duplicates(subset=["date", *spec.keys], keep="last")
+    return tidy_frame(data, spec.dims)

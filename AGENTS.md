@@ -19,9 +19,23 @@ incremental CSV updates and a python-fire CLI.
 
 Layout:
 
-- `src/pyentsog/`: the package (`core.py` is the whole implementation;
-  `__init__.py` re-exports; `__main__.py` enables `python -m`).
-- `tests/`: network-mocked pytest suite, plus one test marked `live`;
+- `src/pyentsog/`: the package.
+  - `__init__.py` re-exports the public names and defines `__version__`;
+    `__main__.py` enables `python -m pyentsog`.
+  - `cli.py`: the python-fire CLI (`_Cli`, `main()`) and `cli()`, the
+    console-script target.
+  - `client.py`: `EntsogClient`, `BASE_URL`, `RATE_LIMIT`; the only module
+    that makes HTTP requests.
+  - `models.py`: the `Dataset` record, `DATASETS` and `PeriodType`.
+  - `indicators.py`: `INDICATORS`, `CAPACITY_INDICATORS`, `ZONE_INDICATORS`
+    and the spelling map.
+  - `parsing.py`: field-name casing, filter values, gas days and month
+    chunks, rows and page sizes of an answer.
+  - `frames.py`: the reference-list columns, `pointDirection` keys, the
+    typed time-series frame and its tidy shape.
+- `tests/`: network-mocked pytest suite: one `test_<module>.py` per module,
+  the fake ENTSOG service and fake session in `fakes.py`, shared fixtures in
+  `conftest.py`, and one test marked `live` in `test_live.py`.
   `tests/fixtures/` holds small synthetic answers in the live API's shape
   (see `tests/fixtures/NOTICE.md`).
 - `docs/`: Sphinx site (the Docs workflow builds it; Pages deploys only once
@@ -131,15 +145,17 @@ time.
 
 ## Tests
 
-- Feed the fake ENTSOG service in `tests/test_pyentsog.py`
+- Feed the fake ENTSOG service in `tests/fakes.py`
   (`FakeEntsog.request`, which applies the endpoints' filters, gas-day date
   semantics and paging to the fixtures) by monkeypatching
-  `EntsogClient._request` (the `client` fixture), or pass a `FakeSession`.
+  `EntsogClient._request` (the `client` fixture in `tests/conftest.py`), or
+  pass a `FakeSession`.
 - New fixtures: synthetic only. ENTSOG's terms allow downloading, storing and
   using its data, not redistributing it, so never commit live answers. Copy a
   live answer's shape, replace operator, point and EIC codes, names and values
   with made-up ones, and keep it small.
-- CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.
+- CLI tests drive fire directly: `fire.Fire(entsog_cli._Cli, command=[...])`,
+  or use the `cli` fixture.
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Writing for human readers
@@ -178,7 +194,8 @@ time.
 - **Commit as the repo owner.** Do not skip hooks or bypass signing.
 - **Releasing** (SemVer): move the `[Unreleased]` changelog items under a new
   version; bump the version in `pyproject.toml`, `CITATION.cff`, the README
-  citation and `uv.lock` (`uv lock`); commit, push, wait for CI; then
+  citation, `__version__` in `src/pyentsog/__init__.py` and `uv.lock`
+  (`uv lock`); commit, push, wait for CI; then
   `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
 - Releases are GitHub releases only: the package is not on PyPI, so a GitHub
   release does **not** publish anywhere.

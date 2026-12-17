@@ -1,309 +1,34 @@
-"""Unit tests for :mod:`pyentsog`.
-
-The tests never touch the network. A small in-memory ENTSOG service, fed with
-synthetic answers shaped like the live API's (``tests/fixtures``), mimics the
-endpoints' filters, gas-day date semantics and paging; it answers the client
-through :meth:`EntsogClient._request` (the single HTTP choke point), or a fake
-``requests.Session`` is put underneath that method.
-"""
+"""Tests for :mod:`pyentsog.client`; the network is faked throughout."""
 
 from __future__ import annotations
 
-import datetime as dt
 import json
-import logging
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
-import fire
 import pandas as pd
 import polars as pl
 import pytest
-import requests
 from wrapkit.http import RateLimitError, Throttle
 
+from fakes import (
+    ES_EXIT,
+    FR_ENTRY,
+    HEAVY_PAGE,
+    FakeEntsog,
+    FakeResponse,
+    FakeSession,
+    fixture_rows,
+    session_client,
+)
 from pyentsog import (
     CAPACITY_INDICATORS,
-    DATASETS,
-    INDICATORS,
     RATE_LIMIT,
-    ZONE_INDICATORS,
     EntsogClient,
-    core,
+    frames,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-FIXTURES = Path(__file__).parent / "fixtures"
-
-ES_EXIT = "ES-TSO-9001ITP-90001exit"
-FR_ENTRY = "FR-TSO-9001ITP-90001entry"
-
-
-def _load(name: str) -> dict[str, Any]:
-    """Read one fixture file."""
-    return cast("dict[str, Any]", json.loads((FIXTURES / name).read_text("utf-8")))
-
-
-def _rows(name: str) -> list[dict[str, Any]]:
-    """The rows of one fixture file."""
-    payload = _load(name)
-    key = next(k for k in payload if k != "meta")
-    return cast("list[dict[str, Any]]", payload[key])
-
-
-def _gas_day(period_from: str) -> pd.Timestamp:
-    """The gas day of an API period start, as the platform defines it."""
-    return (pd.Timestamp(period_from[:19]) - pd.Timedelta(hours=6)).normalize()
-
-
-# --------------------------------------------------------------------------- #
-# A fake ENTSOG service
-# --------------------------------------------------------------------------- #
-class FakeEntsog:
-    """An in-memory stand-in for the ENTSOG endpoints."""
-
-    def __init__(self) -> None:
-        """Load the fixtures."""
-        self.calls: list[tuple[str, dict[str, str]]] = []
-        self.tables: dict[str, list[dict[str, Any]]] = {
-            name: _rows(f"{name}.json")
-            for name in (
-                "operators",
-                "balancingzones",
-                "connectionpoints",
-                "interconnections",
-                "operatorpointdirections",
-                "aggregateddata",
-            )
-        }
-        self.tables["daily"] = _rows("operationaldatas_day.json") + _rows(
-            "operationaldatas_dst.json"
-        )
-        self.tables["hourly"] = _rows("operationaldatas_hour.json")
-        self.tables["interruptions"] = [
-            {"periodFrom": f"2024-01-0{i}T06:00:00+01:00", "pointKey": "ITP-90001"}
-            for i in range(1, 6)
-        ]
-
-    def data_calls(self, endpoint: str = "operationaldatas") -> list[dict[str, str]]:
-        """The parameters of the requests to one endpoint so far."""
-        return [q for e, q in self.calls if e == endpoint]
-
-    @staticmethod
-    def _keep(row: dict[str, Any], query: dict[str, str]) -> bool:
-        """Whether a row passes the equality filters of a query."""
-        for param, field in (
-            ("indicator", "indicator"),
-            ("pointKey", "pointKey"),
-            ("operatorKey", "operatorKey"),
-            ("directionKey", "directionKey"),
-            ("bzKey", "bzKey"),
-            ("countryKey", "countryKey"),
-            ("adjacentSystemsKey", "adjacentSystemsKey"),
-        ):
-            if param in query and str(row.get(field)) not in query[param].split(","):
-                return False
-        if "pointDirection" in query:
-            key = f"{row.get('operatorKey')}{row.get('pointKey')}{row.get('directionKey')}"
-            if key not in query["pointDirection"].split(","):
-                return False
-        if "hasData" in query:
-            return bool(row.get("hasData")) == (query["hasData"] == "1")
-        return True
-
-    @staticmethod
-    def _dated(row: dict[str, Any], query: dict[str, str]) -> bool:
-        """Whether a row's gas day is inside ``from``/``to`` (``to`` exclusive for hours)."""
-        if "from" not in query or "to" not in query:
-            return True
-        day = _gas_day(row["periodFrom"])
-        low, high = pd.Timestamp(query["from"]), pd.Timestamp(query["to"])
-        if query.get("periodType") == "hour":
-            return bool(low <= day < high)
-        return bool(low <= day <= high)
-
-    def request(self, endpoint: str, params: Any = ()) -> dict[str, Any] | None:
-        """Answer one request like the platform would."""
-        query = dict(params)
-        self.calls.append((endpoint, query))
-        name = (
-            ("hourly" if query.get("periodType") == "hour" else "daily")
-            if endpoint == "operationaldatas"
-            else endpoint
-        )
-        rows = [
-            r
-            for r in self.tables.get(name, [])
-            if self._keep(r, query) and self._dated(r, query)
-        ]
-        offset, limit = int(query.get("offset", 0)), int(query.get("limit", 100))
-        page = rows[offset : offset + limit]
-        if not page:
-            return None
-        return {"meta": {"count": len(page), "total": len(page)}, endpoint: page}
-
-
-@pytest.fixture(autouse=True)
-def _close_cli_log_handlers() -> Iterator[None]:
-    """Remove the handlers a CLI run attached, so no log file stays open."""
-    yield
-    logger = logging.getLogger("pyentsog")
-    for handler in list(logger.handlers):
-        if getattr(handler, core._CLI_HANDLER_FLAG, False):
-            logger.removeHandler(handler)
-            handler.close()
-    logger.setLevel(logging.NOTSET)
-
-
-@pytest.fixture
-def fake() -> FakeEntsog:
-    """The fake service behind the ``client`` fixture."""
-    return FakeEntsog()
-
-
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, fake: FakeEntsog) -> EntsogClient:
-    """A client answered by the fake service."""
-    monkeypatch.setattr(
-        EntsogClient,
-        "_request",
-        lambda self, endpoint, params=(): fake.request(endpoint, params),
-    )
-    return EntsogClient(requests_per_second=None)
-
-
-# --------------------------------------------------------------------------- #
-# Helpers
-# --------------------------------------------------------------------------- #
-@pytest.mark.parametrize(
-    ("raw", "snake"),
-    [
-        ("operatorKey", "operator_key"),
-        ("tSOCountry", "tso_country"),
-        ("tSOBalancingZone", "tso_balancing_zone"),
-        ("eURelationship", "eu_relationship"),
-        ("isCAMRelevant", "is_cam_relevant"),
-        ("isCamRelevant", "is_cam_relevant"),
-        ("tpTsoGCVMin", "tp_tso_gcv_min"),
-        (
-            "bMHourlyImbalanceToleranceIsApplied",
-            "bm_hourly_imbalance_tolerance_is_applied",
-        ),
-        ("tsoGasQualityURL", "tso_gas_quality_url"),
-        ("lastUpdateDateTime", "last_update_date_time"),
-        ("validto", "valid_to"),
-        ("id", "id"),
-    ],
-)
-def test_snake(raw: str, snake: str) -> None:
-    """Field names become snake_case, acronyms kept together."""
-    assert core._snake(raw) == snake
-
-
-def test_indicator_spelling() -> None:
-    """Indicators are matched case-insensitively and plural aliases fixed."""
-    assert core._indicator(" physical flow ") == "Physical Flow"
-    assert core._indicator("FIRM BOOKED") == "Firm Booked"
-    assert core._indicator("Nominations") == "Nomination"
-    assert core._indicator("nomination/renomination") == "Nomination/Renomination"
-    assert core._indicator("Something New") == "Something New"
-    assert "Physical Flow" in INDICATORS
-    assert set(CAPACITY_INDICATORS) < set(INDICATORS)
-    assert ZONE_INDICATORS[0] == "Physical Flow"
-
-
-def test_indicators_table() -> None:
-    """The indicators table lists point and zone indicators with groups."""
-    table = EntsogClient.indicators()
-    assert list(table.columns) == ["indicator", "dataset", "group"]
-    assert len(table) == len(INDICATORS) + len(ZONE_INDICATORS)
-    assert set(table["group"]) == {"flow", "capacity", "interruption", "quality", "cmp"}
-    flow = table[table["indicator"] == "GCV"].iloc[0]
-    assert flow["group"] == "quality"
-
-
-def test_days_cover_whole_periods(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start and end are inclusive periods; no end means today."""
-    day = pd.Timestamp
-    assert core._days("2024", "2024") == (day("2024-01-01"), day("2024-12-31"))
-    assert core._days("2024-Q2", "2024-Q2") == (day("2024-04-01"), day("2024-06-30"))
-    assert core._days("2024-02", "2024-02") == (day("2024-02-01"), day("2024-02-29"))
-    assert core._days("2024-01-05", "2024-01-05") == (
-        day("2024-01-05"),
-        day("2024-01-05"),
-    )
-    assert core._days("2024-01-05", "2024-01-06T12:00")[1] == day("2024-01-06")
-    assert core._days(dt.date(2024, 1, 1), dt.date(2024, 1, 2))[1] == day("2024-01-02")
-    first, last = core._days("2020", None)
-    assert first == day("2020-01-01")
-    assert last == pd.Timestamp.today().normalize()
-
-
-def test_days_reject_bad_bounds() -> None:
-    """A reversed range or an unparsable label is an error."""
-    with pytest.raises(ValueError, match="after end"):
-        core._days("2024-02", "2024-01")
-    with pytest.raises(ValueError, match="Cannot parse"):
-        core._days("someday", None)
-
-
-def test_month_chunks() -> None:
-    """Ranges split at calendar months, the last chunk cut at the end."""
-    day = pd.Timestamp
-    chunks = core._month_chunks(day("2023-12-15"), day("2024-02-10"), 1)
-    assert chunks == [
-        (day("2023-12-15"), day("2023-12-31")),
-        (day("2024-01-01"), day("2024-01-31")),
-        (day("2024-02-01"), day("2024-02-10")),
-    ]
-    two = core._month_chunks(day("2024-01-10"), day("2024-04-30"), 2)
-    assert two == [
-        (day("2024-01-10"), day("2024-02-29")),
-        (day("2024-03-01"), day("2024-04-30")),
-    ]
-    assert core._month_chunks(day("2024-01-01"), day("2024-01-01"), 1) == [
-        (day("2024-01-01"), day("2024-01-01"))
-    ]
-
-
-def test_small_helpers() -> None:
-    """Lists, keys, directions, no-data answers and page sizes."""
-    assert core._as_list(None) == []
-    assert core._as_list("ES-TSO-9001ITP-90001exit") == ["ES-TSO-9001ITP-90001exit"]
-    assert core._as_list(pd.Series(["a ", None, "", "b"])) == ["a", "b"]
-    assert core._as_list(pd.Series(["x", pd.NA], dtype="string")) == ["x"]
-    assert core._as_list([1, float("nan"), [2], [3, 4]]) == ["1", "[2]", "[3, 4]"]
-    assert core._strip_key("fr----------") == "FR"
-    assert core._direction(None) is None
-    assert core._direction(" Exit ") == "exit"
-    with pytest.raises(ValueError, match="entry"):
-        core._direction("out")
-    assert core._is_no_data({"message": "No result found"})
-    assert not core._is_no_data({"message": "other"})
-    assert not core._is_no_data(["No result found"])
-    assert core._page_size({"meta": {"total": "7"}}, 3) == 7
-    assert core._page_size({"meta": {"total": "x"}}, 3) == 3
-    assert core._page_size({"meta": {}}, 3) == 3
-    assert core._page_size({}, 3) == 3
-
-
-def test_records() -> None:
-    """The row list is found under any key; odd answers are errors."""
-    assert core._records({"meta": {}, "rows": [{"a": 1}, "junk"]}, "x") == [{"a": 1}]
-    assert core._records({"message": "No result found"}, "x") == []
-    with pytest.raises(RuntimeError, match="Unexpected answer for x"):
-        core._records({"meta": {}, "rows": {}}, "x")
-
-
-def test_dataset_lookup() -> None:
-    """Datasets resolve by key, ignoring case."""
-    assert core._dataset(" Operational ").endpoint == "operationaldatas"
-    assert DATASETS["aggregated"].endpoint == "aggregateddata"
-    with pytest.raises(ValueError, match="Unknown dataset"):
-        core._dataset("tariffs")
+from pyentsog import client as entsog_client
 
 
 # --------------------------------------------------------------------------- #
@@ -313,7 +38,7 @@ def test_operators(client: EntsogClient, fake: FakeEntsog) -> None:
     """Operators come back curated and snake_case, filtered by country."""
     frame = client.operators()
     assert list(frame.columns) == [
-        c for c in core._OPERATOR_COLUMNS if c in frame.columns
+        c for c in frames._OPERATOR_COLUMNS if c in frame.columns
     ]
     assert "tso_long_name" not in frame.columns
     assert len(frame) == 3
@@ -419,28 +144,6 @@ def test_operational_data_daily(client: EntsogClient, fake: FakeEntsog) -> None:
     assert "is_cam_relevant" in frame.columns
 
 
-def test_operational_data_tidy(client: EntsogClient) -> None:
-    """The tidy shape has the gas day as date and the shared columns."""
-    tidy = client.operational_data(
-        "Physical Flow", "2024-01-01", "2024-01-03", [ES_EXIT, FR_ENTRY], tidy=True
-    )
-    assert list(tidy.columns) == [
-        "date",
-        "indicator",
-        "point_key",
-        "point_label",
-        "operator_key",
-        "operator_label",
-        "direction_key",
-        "value",
-        "unit",
-    ]
-    assert tidy["date"].dtype == "datetime64[ns]"
-    assert tidy["date"].iloc[0] == pd.Timestamp("2024-01-01")
-    assert set(tidy["unit"]) == {"kWh/d"}
-    assert tidy["point_label"].iloc[0] == "VIP NORTE"
-
-
 def test_operational_data_chunks_by_month(
     client: EntsogClient, fake: FakeEntsog
 ) -> None:
@@ -499,7 +202,7 @@ def test_operational_data_hourly(client: EntsogClient, fake: FakeEntsog) -> None
 
 def test_operational_data_dedupes_and_cuts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Rows repeated across chunks or outside the asked days are dropped."""
-    rows = _rows("operationaldatas_day.json")
+    rows = fixture_rows("operationaldatas_day.json")
     monkeypatch.setattr(
         EntsogClient,
         "_request",
@@ -652,45 +355,6 @@ def test_aggregated_data_refuses_empty_filters(
     assert not fake.data_calls("aggregateddata")
 
 
-def test_cli_refuses_empty_filters(cli: Any, fake: FakeEntsog) -> None:
-    """A CLI filter of separators only is an error, not an unfiltered query."""
-    with pytest.raises(ValueError, match="zones was given but holds no value"):
-        fire.Fire(
-            cli,
-            command=["aggregated-data", "--start", "2024-01-01", "--zones", ";"],
-        )
-    assert not fake.data_calls("aggregateddata")
-
-
-def test_aggregated_data_tidy(client: EntsogClient) -> None:
-    """Zone data in the tidy shape, sorted by its dimensions."""
-    tidy = client.aggregated_data("2024-01-01", "2024-01-02", zones="ES", tidy=True)
-    assert list(tidy.columns) == [
-        "date",
-        "indicator",
-        "bz_key",
-        "bz_short",
-        "operator_key",
-        "operator_label",
-        "direction_key",
-        "adjacent_systems_key",
-        "adjacent_systems_label",
-        "value",
-        "unit",
-    ]
-    assert tidy["adjacent_systems_label"].tolist() == [
-        "LNG Terminals",
-        "TRF",
-        "Final Consumers",
-        "TRF",
-    ]
-    assert isinstance(
-        client.aggregated_data("2024-01-01", "2024-01-01", as_polars=True), pl.DataFrame
-    )
-    with pytest.raises(ValueError, match="at least one indicator"):
-        client.aggregated_data("2024-01-01", indicators=[])
-
-
 # --------------------------------------------------------------------------- #
 # Generic endpoint and paging
 # --------------------------------------------------------------------------- #
@@ -722,7 +386,7 @@ def test_query_rejects_bad_arguments(client: EntsogClient) -> None:
 
 def test_paging_follows_the_raw_total(monkeypatch: pytest.MonkeyPatch) -> None:
     """A short page with a full raw total does not end the paging."""
-    monkeypatch.setattr(core, "_PAGE_SIZE", 3)
+    monkeypatch.setattr(entsog_client, "_PAGE_SIZE", 3)
     pages = [
         {"meta": {"count": 2, "total": 3}, "x": [{"id": 1}, {"id": 2}]},
         {"meta": {"count": 3, "total": 3}, "x": [{"id": 3}, {"id": 4}, {"id": 5}]},
@@ -747,56 +411,6 @@ def test_paging_follows_the_raw_total(monkeypatch: pytest.MonkeyPatch) -> None:
 # --------------------------------------------------------------------------- #
 # HTTP layer
 # --------------------------------------------------------------------------- #
-class FakeResponse:
-    """A minimal stand-in for :class:`requests.Response`."""
-
-    def __init__(self, status: int, body: Any = None, text: str = "") -> None:
-        """Set up the fake."""
-        self.status_code = status
-        self._body = body
-        self.text = text if body is None else json.dumps(body)
-        self.reason = "Reason"
-        self.headers: dict[str, str] = {}
-
-    def json(self) -> Any:
-        """Return the decoded body, or fail like a non-JSON answer."""
-        if self._body is None:
-            msg = "not JSON"
-            raise ValueError(msg)
-        return self._body
-
-
-class FakeSession:
-    """Answers GETs from a queue of responses and records the calls."""
-
-    def __init__(self, *responses: FakeResponse) -> None:
-        """Set up the fake."""
-        self.responses = list(responses)
-        self.calls: list[dict[str, Any]] = []
-        self.headers: dict[str, str] = {}
-
-    def get(self, url: str, **kwargs: Any) -> FakeResponse:
-        """Return the next queued response."""
-        self.calls.append({"url": url, **kwargs})
-        return self.responses.pop(0)
-
-
-def _session_client(session: FakeSession, **kwargs: Any) -> EntsogClient:
-    """Build a client on a fake session (the test's sleeps are recorded)."""
-    return EntsogClient(
-        requests_per_second=None,
-        session=cast("requests.Session", session),
-        **kwargs,
-    )
-
-
-_HEAVY_PAGE = """<!DOCTYPE html><html><head><title>500 Internal Server Error</title>
-<style>p { color: red; }</style></head><body><div class="container">
-<h1>500 Internal Server Error</h1>
-<p class="description">
-    Please adjust your API queries to improve efficiency.
-</p><ul><li>Use the <code>pointDirection</code> parameter.</li></ul>
-</div></body></html>"""
 
 
 def test_request_always_asks_the_api() -> None:
@@ -806,7 +420,7 @@ def test_request_always_asks_the_api() -> None:
         FakeResponse(404, {"message": "No result found"}),
         FakeResponse(200, {"meta": {}, "x": [{"a": 1}]}),
     )
-    client = _session_client(session)
+    client = session_client(session)
     params = [("limit", "5")]
     assert client._request("operators", params) == {"meta": {}, "x": [{"a": 1}]}
     call = session.calls[0]
@@ -838,7 +452,7 @@ def test_http_errors_are_short() -> None:
                 "detail": "Bad Request",
             },
         ),
-        FakeResponse(500, None, _HEAVY_PAGE),
+        FakeResponse(500, None, HEAVY_PAGE),
         FakeResponse(502, None, "plain text"),
         FakeResponse(403, None, ""),
         FakeResponse(400, ["odd"]),
@@ -846,7 +460,7 @@ def test_http_errors_are_short() -> None:
         FakeResponse(200, None, "<html>maintenance</html>"),
         FakeResponse(200, ["not", "an", "object"]),
     )
-    client = _session_client(session, max_retries=0)
+    client = session_client(session, max_retries=0)
     with pytest.raises(
         RuntimeError, match=r"HTTP 400\) for nosuch: An error occurred: Bad Request"
     ):
@@ -876,9 +490,9 @@ def test_retries_but_not_on_heavy_queries() -> None:
     session = FakeSession(
         FakeResponse(503, {"message": "busy"}),
         FakeResponse(200, {"meta": {}, "x": []}),
-        FakeResponse(500, None, _HEAVY_PAGE),
+        FakeResponse(500, None, HEAVY_PAGE),
     )
-    client = _session_client(session, max_retries=2)
+    client = session_client(session, max_retries=2)
     assert client._request("x") == {"meta": {}, "x": []}
     assert len(session.calls) == 2
     with pytest.raises(RuntimeError, match="HTTP 500"):
@@ -908,7 +522,7 @@ def test_every_attempt_and_page_waits(
     monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
 ) -> None:
     """Retries and pages each wait their turn."""
-    monkeypatch.setattr(core, "_PAGE_SIZE", 1)
+    monkeypatch.setattr(entsog_client, "_PAGE_SIZE", 1)
     retry = FakeResponse(429, {"message": "slow down"})
     retry.headers["Retry-After"] = "7"
     session = FakeSession(
@@ -925,7 +539,7 @@ def test_every_attempt_and_page_waits(
         wait(self)
 
     monkeypatch.setattr(Throttle, "wait", counted)
-    client = _session_client(session)
+    client = session_client(session)
     assert [r["id"] for r in client._rows("x")] == [1, 2]
     assert len(turns) == len(session.calls) == 4
     # Retry-After 7 s is honoured in full, then the throttle spaces each
@@ -940,11 +554,11 @@ def test_month_chunks_share_one_budget(sleeps: list[float]) -> None:
     session = FakeSession(
         *(FakeResponse(404, {"message": "No result found"}) for _ in range(4))
     )
-    client = _session_client(session)
+    client = session_client(session)
     frame = client.operational_data("Physical Flow", "2024-01-01", "2024-02-29")
     assert frame.empty
     assert len(session.calls) == 2
-    other = _session_client(session)
+    other = session_client(session)
     other.operational_data("Physical Flow", "2024-01-01", "2024-02-29")
     assert len(session.calls) == 4
     assert len(sleeps) == 3
@@ -1046,256 +660,3 @@ def test_update_csv_zone_data(client: EntsogClient, tmp_path: Path) -> None:
     path.write_text("", encoding="utf-8")
     with pytest.raises(ValueError, match="give a start date"):
         client.update_csv(path, "aggregated", zones="ES")
-
-
-# --------------------------------------------------------------------------- #
-# Command line
-# --------------------------------------------------------------------------- #
-@pytest.fixture
-def cli(client: EntsogClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
-    """The CLI class, building the fake-backed client, run from ``tmp_path``."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(core, "EntsogClient", lambda: client)
-    return core._Cli
-
-
-def test_cli_reference(cli: Any, tmp_path: Path) -> None:
-    """Reference commands print tables or write files."""
-    assert "Wobbe Index" in fire.Fire(cli, command=["indicators"])
-    assert "Alfagas" in fire.Fire(cli, command=["operators", "--country", "ES"])
-    assert "bz_eic_code" in fire.Fire(cli, command=["balancing-zones"])
-    assert "tp_map_x" in fire.Fire(cli, command=["balancing-zones", "--full"])
-    assert "VIP NORTE" in fire.Fire(cli, command=["connection-points"])
-    text = fire.Fire(
-        cli, command=["interconnections", "--from-zone", "ES", "--to-zone", "FR"]
-    )
-    assert ES_EXIT in text
-    assert "valid_from" not in text
-    status = fire.Fire(cli, command=["interconnections", "--out", "ic.csv"])
-    assert status == f"Wrote 5 rows -> {Path('outputs') / 'ic.csv'}"
-    assert "valid_from" in (tmp_path / "outputs" / "ic.csv").read_text("utf-8")
-    text = fire.Fire(
-        cli, command=["point-directions", "--point", "ITP-90001", "--has-data"]
-    )
-    assert FR_ENTRY in text
-
-
-def test_cli_operational(cli: Any, fake: FakeEntsog, tmp_path: Path) -> None:
-    """Point-data commands split their lists and keep the compact columns."""
-    text = fire.Fire(
-        cli,
-        command=[
-            "operational-data",
-            "Physical Flow;Nomination",
-            "2024-01-01",
-            "--end",
-            "2024-01-03",
-            "--point-directions",
-            f"{ES_EXIT},{FR_ENTRY}",
-        ],
-    )
-    assert "512340.0" in text
-    assert "tso_eic_code" not in text
-    call = fake.data_calls()[-1]
-    assert call["indicator"] == "Physical Flow,Nomination"
-    assert call["pointDirection"] == f"{ES_EXIT},{FR_ENTRY}"
-    tidy = fire.Fire(
-        cli,
-        command=[
-            "physical-flows",
-            "--start",
-            "2024-01-01",
-            "--end",
-            "2024-01-01",
-            "--tidy",
-        ],
-    )
-    assert "point_label" in tidy
-    fire.Fire(
-        cli,
-        command=[
-            "physical-flows",
-            "--start",
-            "2024",
-            "--points",
-            "ITP-90001",
-            "--period-type",
-            "HOUR",
-            "--end",
-            "2024-01-01",
-            "--out",
-            "h.parquet",
-        ],
-    )
-    assert len(pd.read_parquet(tmp_path / "outputs" / "h.parquet")) == 4
-    fire.Fire(
-        cli, command=["capacities", "--start", "2024-01-01", "--end", "2024-01-01"]
-    )
-    assert fake.data_calls()[-1]["indicator"] == ",".join(CAPACITY_INDICATORS)
-    fire.Fire(
-        cli,
-        command=[
-            "capacities",
-            "--start",
-            "2024-01-01",
-            "--end",
-            "2024-01-01",
-            "--indicators",
-            "Firm Booked",
-            "--direction",
-            "exit",
-        ],
-    )
-    assert fake.data_calls()[-1]["indicator"] == "Firm Booked"
-
-
-def test_cli_zone_and_query(cli: Any, fake: FakeEntsog) -> None:
-    """Zone data and the generic query from the command line."""
-    text = fire.Fire(
-        cli,
-        command=[
-            "aggregated-data",
-            "--start",
-            "2024-01-01",
-            "--end",
-            "2024-01-01",
-            "--zones",
-            "ES",
-        ],
-    )
-    assert "LNG Terminals" in text
-    assert "bz_long" not in text
-    tidy = fire.Fire(
-        cli,
-        command=[
-            "aggregated-data",
-            "--start",
-            "2024-01-01",
-            "--end",
-            "2024-01-01",
-            "--tidy",
-        ],
-    )
-    assert "adjacent_systems_key" in tidy
-    text = fire.Fire(
-        cli,
-        command=[
-            "query",
-            "interruptions",
-            "--params",
-            "pointKey=ITP-90001;from=2024-01-01",
-            "--max-rows",
-            "2",
-        ],
-    )
-    assert "ITP-90001" in text
-    assert fake.calls[-1][1]["pointKey"] == "ITP-90001"
-    assert fake.calls[-1][1]["from"] == "2024-01-01"
-    assert "ITP-90001" in fire.Fire(cli, command=["query", "interruptions"])
-
-
-def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEntsog) -> None:
-    """update-csv creates the file, then applies the look-back."""
-    command = [
-        "update-csv",
-        "flows.csv",
-        "operational",
-        "--indicators",
-        "Physical Flow",
-        "--point-directions",
-        ES_EXIT,
-        "--start",
-        "2024-01-01",
-    ]
-    status = fire.Fire(cli, command=command)
-    assert status.startswith("Wrote 3 new/revised rows")
-    assert (tmp_path / "outputs" / "flows.csv").exists()
-    assert fake.data_calls()[0]["from"] == "2024-01-01"
-    before = len(fake.data_calls())
-    fire.Fire(cli, command=[*command, "--period-type", "day"])
-    # On later runs the look-back applies, not --start.
-    assert fake.data_calls()[before]["from"] == "2023-10-05"
-    with pytest.raises(ValueError, match="--zones do"):
-        fire.Fire(cli, command=[*command, "--zones", "ES"])
-
-
-def test_split_and_period() -> None:
-    """Multi-value arguments split on ; or , and period types are checked."""
-    assert core._split(None) is None
-    assert core._split("a; b,,c") == ["a", "b", "c"]
-    assert core._split(("ES", "FR")) == ["ES", "FR"]
-    assert core._period(" Day ") == "day"
-    assert core._period("hour") == "hour"
-    with pytest.raises(ValueError, match="period_type"):
-        core._period("week")
-
-
-def test_main_turns_errors_into_exit_code(
-    cli: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Expected errors print one line and exit 1."""
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["entsog-api", "aggregated-data", "--start", "2024", "--zones", "XX"],
-    )
-    with pytest.raises(SystemExit) as excinfo:
-        core.main()
-    assert excinfo.value.code == 1
-    assert "Error: Unknown balancing zone 'XX'" in capsys.readouterr().err
-
-
-def test_main_runs_and_logs_to_file(
-    cli: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """main() runs a command and writes the log file."""
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "x",
-            "physical-flows",
-            "--start",
-            "2024-01-01",
-            "--end",
-            "2024-01-03",
-            "--log-file",
-            "run.log",
-            "--log-level",
-            "info",
-        ],
-    )
-    core.main()
-    log = (tmp_path / "outputs" / "run.log").read_text("utf-8")
-    assert "operational: fetched 6 rows in 1 chunk(s)" in log
-
-
-# --------------------------------------------------------------------------- #
-# Packaging
-# --------------------------------------------------------------------------- #
-def test_version_matches_citation() -> None:
-    """The version in pyproject.toml and CITATION.cff agree."""
-    root = Path(__file__).resolve().parents[1]
-    pyproject = (root / "pyproject.toml").read_text("utf-8")
-    citation = (root / "CITATION.cff").read_text("utf-8")
-    version = pyproject.split('version = "', 1)[1].split('"', 1)[0]
-    assert f'version: "{version}"' in citation
-
-
-# --------------------------------------------------------------------------- #
-# Live smoke test (opt in with -m live)
-# --------------------------------------------------------------------------- #
-@pytest.mark.live
-def test_live_pirineos_flows() -> None:
-    """VIP Pirineos flows and Spanish zone data from the real API."""
-    es_exit = "ES-TSO-0006ITP-00304exit"  # the real key; the fixtures are synthetic
-    client = EntsogClient()
-    ic = client.interconnections(from_zone="ES", to_zone="FR")
-    assert es_exit in set(ic["from_point_direction"])
-    flows = client.physical_flows("2024-01-01", "2024-01-03", es_exit, tidy=True)
-    assert flows["date"].tolist() == list(pd.date_range("2024-01-01", "2024-01-03"))
-    assert set(flows["unit"]) == {"kWh/d"}
-    zone = client.aggregated_data(
-        "2024-01-01", "2024-01-01", zones="ES", direction="exit", tidy=True
-    )
-    assert "TransmissionFR----------" in set(zone["adjacent_systems_key"])
