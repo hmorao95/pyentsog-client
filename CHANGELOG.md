@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.9 (`wrapkit>=0.9,<0.10`).
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `EntsogClient` is built on wrapkit's `BaseClient` (`wrapkit.client`), which
   now provides the session, the User-Agent, the timeout, the shared throttle
