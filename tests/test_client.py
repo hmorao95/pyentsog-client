@@ -1,42 +1,42 @@
-"""Tests for :mod:`pyentsog.client`; the network is faked throughout."""
+"""This module tests :mod:`pyentsog.client`; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-import sys
-from pathlib import Path
-from typing import Any, cast
+import json  # For reading back JSON output
+import sys  # For hiding polars from imports
+from pathlib import Path  # For the temporary output paths
+from typing import Any, cast  # For loose types and a deliberately bad argument
 
-import pandas as pd
-import polars as pl
-import pytest
-from wrapkit.http import RateLimitError, Throttle
-from wrapkit.testing import FakeSession as WrapkitSession
+import pandas as pd  # For the expected timestamps and NA checks
+import polars as pl  # For checking the polars results
+import pytest  # For fixtures, raises checks and approx
+from wrapkit.http import RateLimitError, Throttle  # For limit errors and throttle waits
+from wrapkit.testing import FakeSession as WrapkitSession  # For a caller's own session
 
 from fakes import (
-    ES_EXIT,
-    FR_ENTRY,
-    HEAVY_PAGE,
-    FakeEntsog,
-    FakeResponse,
-    FakeSession,
-    fixture_rows,
-    session_client,
+    ES_EXIT,  # For the Spanish exit point direction
+    FR_ENTRY,  # For the French entry point direction
+    HEAVY_PAGE,  # For the query-too-heavy error page
+    FakeEntsog,  # For the fake service
+    FakeResponse,  # For queued fake answers
+    FakeSession,  # For a session answering from a queue
+    fixture_rows,  # For the rows of a fixture
+    session_client,  # For a client on a fake session
 )
 from pyentsog import (
-    CAPACITY_INDICATORS,
-    RATE_LIMIT,
-    EntsogClient,
-    frames,
+    CAPACITY_INDICATORS,  # For the default capacity indicators
+    RATE_LIMIT,  # For checking the published limit
+    EntsogClient,  # For the client under test
+    frames,  # For the curated operator columns
 )
-from pyentsog import client as entsog_client
+from pyentsog import client as entsog_client  # For patching the page size
 
 
 # --------------------------------------------------------------------------- #
 # Reference data
 # --------------------------------------------------------------------------- #
 def test_operators(client: EntsogClient, fake: FakeEntsog) -> None:
-    """Operators come back curated and snake_case, filtered by country."""
+    """This function checks that operators come back curated and snake_case, filtered by country."""
     frame = client.operators()
     assert list(frame.columns) == [
         c for c in frames._OPERATOR_COLUMNS if c in frame.columns
@@ -51,7 +51,7 @@ def test_operators(client: EntsogClient, fake: FakeEntsog) -> None:
 
 
 def test_balancing_zones_and_points(client: EntsogClient) -> None:
-    """Zones and connection points keep their main columns."""
+    """This function checks that zones and connection points keep their main columns."""
     zones = client.balancing_zones()
     assert zones.columns[0] == "bz_key"
     assert "tp_map_x" not in zones.columns
@@ -62,7 +62,7 @@ def test_balancing_zones_and_points(client: EntsogClient) -> None:
 
 
 def test_interconnections(client: EntsogClient) -> None:
-    """Interconnections carry point-direction keys and filter by zone and country."""
+    """This function checks that interconnections carry point-direction keys and filter by zone and country."""
     every = client.interconnections()
     assert len(every) == 5
     es_fr = client.interconnections(from_zone="es", to_zone="FR")
@@ -84,7 +84,7 @@ def test_interconnections(client: EntsogClient) -> None:
 
 
 def test_point_directions(client: EntsogClient, fake: FakeEntsog) -> None:
-    """Point directions send their filters and build the key column."""
+    """This function checks that point directions send their filters and build the key column."""
     frame = client.point_directions("ES-TSO-9001", "ITP-90001", has_data=True)
     assert fake.calls[-1][1] == {
         "operatorKey": "ES-TSO-9001",
@@ -104,7 +104,7 @@ def test_point_directions(client: EntsogClient, fake: FakeEntsog) -> None:
 
 
 def test_zone_keys(client: EntsogClient) -> None:
-    """Zones given loosely resolve to their padded keys."""
+    """This function checks that zones given loosely resolve to their padded keys."""
     assert client._zone_keys(None) == []
     assert client._zone_keys(["es", "FR----------", "de-the"]) == [
         "ES---------",
@@ -119,7 +119,7 @@ def test_zone_keys(client: EntsogClient) -> None:
 # Point data
 # --------------------------------------------------------------------------- #
 def test_operational_data_daily(client: EntsogClient, fake: FakeEntsog) -> None:
-    """Daily point data: typed, sorted, with gas days and the query sent."""
+    """This function checks that daily point data is typed and sorted, with gas days and the query sent."""
     frame = client.operational_data(
         "physical flow", "2024-01-01", "2024-01-03", [ES_EXIT, FR_ENTRY]
     )
@@ -148,7 +148,7 @@ def test_operational_data_daily(client: EntsogClient, fake: FakeEntsog) -> None:
 def test_operational_data_chunks_by_month(
     client: EntsogClient, fake: FakeEntsog
 ) -> None:
-    """A long range is fetched month by month; empty months are fine."""
+    """This function checks that a long range is fetched month by month and empty months are fine."""
     frame = client.operational_data(
         "Physical Flow", "2023-10-29", "2024-01-03", points="ITP-90001"
     )
@@ -171,7 +171,7 @@ def test_operational_data_chunks_by_month(
 
 
 def test_operational_data_hourly(client: EntsogClient, fake: FakeEntsog) -> None:
-    """Hourly data asks for one day more and dates hours in UTC."""
+    """This function checks that hourly data asks for one day more and dates hours in UTC."""
     frame = client.operational_data(
         "Physical Flow", "2024-01-01", "2024-01-01", ES_EXIT, period_type="hour"
     )
@@ -202,7 +202,7 @@ def test_operational_data_hourly(client: EntsogClient, fake: FakeEntsog) -> None
 
 
 def test_operational_data_dedupes_and_cuts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rows repeated across chunks or outside the asked days are dropped."""
+    """This function checks that rows repeated across chunks or outside the asked days are dropped."""
     rows = fixture_rows("operationaldatas_day.json")
     monkeypatch.setattr(
         EntsogClient,
@@ -219,7 +219,7 @@ def test_operational_data_dedupes_and_cuts(monkeypatch: pytest.MonkeyPatch) -> N
 def test_operational_data_filters_and_errors(
     client: EntsogClient, fake: FakeEntsog
 ) -> None:
-    """Operators and direction reach the query; bad arguments are errors."""
+    """This function checks that operators and direction reach the query and bad arguments are errors."""
     frame = client.operational_data(
         ["Allocation", "allocation"],
         "2024-01-01",
@@ -256,7 +256,7 @@ def test_operational_data_filters_and_errors(
 def test_operational_data_refuses_empty_filters(
     client: EntsogClient, fake: FakeEntsog, name: str, value: Any
 ) -> None:
-    """A point filter given but empty raises instead of querying all of Europe."""
+    """This function checks that a point filter given but empty raises instead of querying all of Europe."""
     with pytest.raises(ValueError, match=f"{name} was given but holds no value"):
         client.physical_flows("2024-01-01", "2024-01-02", **{name: value})
     assert not fake.data_calls()
@@ -265,7 +265,7 @@ def test_operational_data_refuses_empty_filters(
 def test_operational_data_refuses_an_empty_interconnection_column(
     client: EntsogClient, fake: FakeEntsog
 ) -> None:
-    """A column of interconnections() with no keys left is refused."""
+    """This function checks that a column of interconnections() with no keys left is refused."""
     every = client.interconnections()
     none = every[every["point_key"] == "DIS-90001"]["to_point_direction"]
     with pytest.raises(ValueError, match="point_directions was given"):
@@ -274,7 +274,7 @@ def test_operational_data_refuses_an_empty_interconnection_column(
 
 
 def test_physical_flows_and_capacities(client: EntsogClient, fake: FakeEntsog) -> None:
-    """The helpers send their indicators."""
+    """This function checks that the helpers send their indicators."""
     flows = client.physical_flows("2024-01-01", "2024-01-03", ES_EXIT, as_polars=True)
     assert isinstance(flows, pl.DataFrame)
     assert flows.height == 3
@@ -287,7 +287,7 @@ def test_physical_flows_and_capacities(client: EntsogClient, fake: FakeEntsog) -
 
 
 def test_operational_data_polars(client: EntsogClient) -> None:
-    """as_polars returns polars, tidy or not."""
+    """This function checks that as_polars returns polars, tidy or not."""
     frame = client.operational_data(
         "Physical Flow", "2024-01-01", "2024-01-03", FR_ENTRY, tidy=True, as_polars=True
     )
@@ -298,7 +298,7 @@ def test_operational_data_polars(client: EntsogClient) -> None:
 def test_polars_missing_gives_hint(
     client: EntsogClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without polars, as_polars explains how to install it."""
+    """This function checks that without polars, as_polars explains how to install it."""
     monkeypatch.setitem(sys.modules, "polars", None)
     with pytest.raises(ImportError, match=r"entsog-api\[polars\]"):
         client.physical_flows("2024-01-01", "2024-01-01", ES_EXIT, as_polars=True)
@@ -308,7 +308,7 @@ def test_polars_missing_gives_hint(
 # Zone data
 # --------------------------------------------------------------------------- #
 def test_aggregated_data(client: EntsogClient, fake: FakeEntsog) -> None:
-    """Zone data resolves zones and sends its filters."""
+    """This function checks that zone data resolves zones and sends its filters."""
     frame = client.aggregated_data(
         "2024-01-01",
         "2024-01-01",
@@ -350,7 +350,7 @@ def test_aggregated_data(client: EntsogClient, fake: FakeEntsog) -> None:
 def test_aggregated_data_refuses_empty_filters(
     client: EntsogClient, fake: FakeEntsog, name: str, value: Any
 ) -> None:
-    """A zone-data filter given but empty raises instead of querying all of Europe."""
+    """This function checks that a zone-data filter given but empty raises instead of querying all of Europe."""
     with pytest.raises(ValueError, match=f"{name} was given but holds no value"):
         client.aggregated_data("2024-01-01", "2024-01-01", **{name: value})
     assert not fake.data_calls("aggregateddata")
@@ -360,7 +360,7 @@ def test_aggregated_data_refuses_empty_filters(
 # Generic endpoint and paging
 # --------------------------------------------------------------------------- #
 def test_query(client: EntsogClient, fake: FakeEntsog) -> None:
-    """Any endpoint is read into a snake_case frame."""
+    """This function checks that any endpoint is read into a snake_case frame."""
     frame = client.query(
         "/Interruptions/",
         {"pointKey": "ITP-90001", "lang": ["en", "fr"], "page": 1, "skip": None},
@@ -376,7 +376,7 @@ def test_query(client: EntsogClient, fake: FakeEntsog) -> None:
 
 
 def test_query_rejects_bad_arguments(client: EntsogClient) -> None:
-    """Malformed endpoints, manual paging and bad max_rows are errors."""
+    """This function checks that malformed endpoints, manual paging and bad max_rows are errors."""
     with pytest.raises(ValueError, match="plain name"):
         client.query("operationaldatas.csv")
     with pytest.raises(ValueError, match="max_rows"):
@@ -386,7 +386,7 @@ def test_query_rejects_bad_arguments(client: EntsogClient) -> None:
 
 
 def test_paging_follows_the_raw_total(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A short page with a full raw total does not end the paging."""
+    """This function checks that a short page with a full raw total does not end the paging."""
     monkeypatch.setattr(entsog_client, "_PAGE_SIZE", 3)
     pages = [
         {"meta": {"count": 2, "total": 3}, "x": [{"id": 1}, {"id": 2}]},
@@ -415,7 +415,7 @@ def test_paging_follows_the_raw_total(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_request_always_asks_the_api() -> None:
-    """Answers and "No result found" come back; a repeat asks the API again."""
+    """This function checks that answers and "No result found" come back and a repeat asks the API again."""
     session = FakeSession(
         FakeResponse(200, {"meta": {}, "x": [{"a": 1}]}),
         FakeResponse(404, {"message": "No result found"}),
@@ -433,7 +433,7 @@ def test_request_always_asks_the_api() -> None:
 
 
 def test_default_session_and_repr(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The client's own session sends its User-Agent; repr and validation."""
+    """This function checks that the client's own session sends its User-Agent, with repr and validation."""
     client = EntsogClient()
     sent: list[dict[str, Any]] = []
 
@@ -454,7 +454,7 @@ def test_default_session_and_repr(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_callers_session_keeps_its_user_agent() -> None:
-    """A session with its own User-Agent keeps it (force_user_agent is off)."""
+    """This function checks that a session with its own User-Agent keeps it (force_user_agent is off)."""
     session = FakeSession(FakeResponse(200, {"meta": {}, "x": []}))
     session.headers["User-Agent"] = "custom/1.0"
     client = session_client(session)
@@ -463,7 +463,7 @@ def test_callers_session_keeps_its_user_agent() -> None:
 
 
 def test_stock_user_agent_is_replaced() -> None:
-    """A session with only the python-requests User-Agent sends the client's."""
+    """This function checks that a session with only the python-requests User-Agent sends the client's."""
     session = FakeSession(FakeResponse(200, {"meta": {}, "x": []}))
     session.headers["User-Agent"] = "python-requests/2.32.0"
     client = session_client(session)
@@ -472,7 +472,7 @@ def test_stock_user_agent_is_replaced() -> None:
 
 
 def test_close_keeps_a_callers_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``with`` closes the client's own session, never one passed in."""
+    """This function checks that ``with`` closes the client's own session, never one passed in."""
     session = WrapkitSession()
     with EntsogClient(session=session):
         pass
@@ -484,7 +484,7 @@ def test_close_keeps_a_callers_session(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_http_errors_are_short() -> None:
-    """Error answers become one-line messages."""
+    """This function checks that error answers become one-line messages."""
     session = FakeSession(
         FakeResponse(
             400,
@@ -529,7 +529,7 @@ def test_http_errors_are_short() -> None:
 
 
 def test_retries_but_not_on_heavy_queries() -> None:
-    """503 is retried; the 500 "query too heavy" page is not."""
+    """This function checks that 503 is retried but the 500 "query too heavy" page is not."""
     session = FakeSession(
         FakeResponse(503, {"message": "busy"}),
         FakeResponse(200, {"meta": {}, "x": []}),
@@ -547,7 +547,7 @@ def test_retries_but_not_on_heavy_queries() -> None:
 # Request limit
 # --------------------------------------------------------------------------- #
 def test_rate_limit_default_and_ceiling() -> None:
-    """The default rate is the limit; slower is allowed, faster raises."""
+    """This function checks that the default rate is the limit, slower is allowed and faster raises."""
     assert RATE_LIMIT.interval == pytest.approx(1.0)
     assert "no published limit" in RATE_LIMIT.source
     assert "Terms_and_Conditions_of_Use.pdf" in RATE_LIMIT.source
@@ -564,7 +564,7 @@ def test_rate_limit_default_and_ceiling() -> None:
 def test_every_attempt_and_page_waits(
     monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
 ) -> None:
-    """Retries and pages each wait their turn."""
+    """This function checks that retries and pages each wait their turn."""
     monkeypatch.setattr(entsog_client, "_PAGE_SIZE", 1)
     retry = FakeResponse(429, {"message": "slow down"})
     retry.headers["Retry-After"] = "7"
@@ -593,7 +593,7 @@ def test_every_attempt_and_page_waits(
 
 
 def test_month_chunks_share_one_budget(sleeps: list[float]) -> None:
-    """Each month chunk waits; two clients share the budget; repeats ask again."""
+    """This function checks that each month chunk waits, two clients share the budget and repeats ask again."""
     session = FakeSession(
         *(FakeResponse(404, {"message": "No result found"}) for _ in range(4))
     )
@@ -612,7 +612,7 @@ def test_month_chunks_share_one_budget(sleeps: list[float]) -> None:
 # Writers and incremental updates
 # --------------------------------------------------------------------------- #
 def test_writers(client: EntsogClient, tmp_path: Path) -> None:
-    """Each writer fetches and writes its format."""
+    """This function checks that each writer fetches and writes its format."""
     args: dict[str, Any] = {
         "indicators": "Physical Flow",
         "start": "2024-01-01",
@@ -633,7 +633,7 @@ def test_writers(client: EntsogClient, tmp_path: Path) -> None:
 
 
 def test_new_observations(client: EntsogClient, tmp_path: Path) -> None:
-    """Only rows missing from (or revised against) the extract are returned."""
+    """This function checks that only rows missing from (or revised against) the extract are returned."""
     args: dict[str, Any] = {
         "indicators": "Physical Flow",
         "start": "2024-01-01",
@@ -658,7 +658,7 @@ def test_new_observations(client: EntsogClient, tmp_path: Path) -> None:
 def test_update_csv_cycle(
     client: EntsogClient, fake: FakeEntsog, tmp_path: Path
 ) -> None:
-    """Create, no-op, then pick up a revision with the look-back window."""
+    """This function checks that update_csv creates, does nothing, then picks up a revision with the look-back window."""
     path = tmp_path / "flows.csv"
     args: dict[str, Any] = {
         "indicators": "Physical Flow",
@@ -694,7 +694,7 @@ def test_update_csv_cycle(
 
 
 def test_update_csv_zone_data(client: EntsogClient, tmp_path: Path) -> None:
-    """Zone data updates on its own keys."""
+    """This function checks that zone data updates on its own keys."""
     path = tmp_path / "zones.csv"
     created = client.update_csv(
         path, "aggregated", start="2024-01-01", end="2024-01-01", zones="ES"

@@ -1,11 +1,11 @@
-"""Live smoke test against the real ENTSOG API (run with ``pytest -m live``)."""
+"""This module holds a live smoke test against the real ENTSOG API (run with ``pytest -m live``)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected gas days
+import pytest  # For the live marker
 
-from pyentsog import EntsogClient
+from pyentsog import EntsogClient  # For the client under test
 
 
 # --------------------------------------------------------------------------- #
@@ -13,7 +13,7 @@ from pyentsog import EntsogClient
 # --------------------------------------------------------------------------- #
 @pytest.mark.live
 def test_live_pirineos_flows() -> None:
-    """VIP Pirineos flows and Spanish zone data from the real API."""
+    """This function checks that VIP Pirineos flows and Spanish zone data come from the real API."""
     es_exit = "ES-TSO-0006ITP-00304exit"  # the real key; the fixtures are synthetic
     client = EntsogClient()
     ic = client.interconnections(from_zone="ES", to_zone="FR")

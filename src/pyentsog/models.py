@@ -1,14 +1,14 @@
 """
-Typed records of :mod:`pyentsog`: the time-series datasets and the period type.
+This module defines the typed records of :mod:`pyentsog`: the time-series datasets and the period type.
 
 :class:`Dataset` describes one time-series dataset (point or zone data), and
 :data:`DATASETS` holds them by key (``operational``, ``aggregated``).
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from dataclasses import dataclass  # Builds the immutable Dataset value type.
-from typing import Literal
+from dataclasses import dataclass  # For the immutable Dataset record
+from typing import Literal  # For the period type's values
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
 
@@ -23,7 +23,7 @@ PeriodType = Literal["day", "hour"]
 @dataclass(frozen=True)
 class Dataset:
     """
-    Describe one of the two time-series datasets: point or zone data.
+    This class describes one of the two time-series datasets: point or zone data.
 
     Attributes:
         key (str): Short name used throughout the package (``operational``).
@@ -112,7 +112,7 @@ DATASETS: dict[str, Dataset] = {d.key: d for d in _DATASET_LIST}
 
 def _dataset(name: str) -> Dataset:
     """
-    Return a dataset by key.
+    This function returns a dataset by key.
 
     Args:
         name (str): ``operational`` or ``aggregated``.

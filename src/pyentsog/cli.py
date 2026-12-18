@@ -1,41 +1,46 @@
 """
-Command-line interface of :mod:`pyentsog`, built with python-fire.
+This module provides the command-line interface of :mod:`pyentsog`, built with python-fire.
 
 :class:`_Cli` maps each subcommand onto an :class:`~pyentsog.EntsogClient`
 method; :func:`main` runs it with one-line error messages, and :func:`cli` is
 the target of the ``entsog-api`` console script and of ``python -m pyentsog``.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import re  # Field-name casing, endpoint names and error pages.
-import sys
-from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qsl  # Reads the CLI's query filters.
+import io  # For spotting text streams to reconfigure
+import re  # For splitting multi-value arguments
+import sys  # For the standard streams
+from pathlib import Path  # For checking whether the CSV exists
+from typing import TYPE_CHECKING, Any  # For type-only imports and loose options
+from urllib.parse import parse_qsl  # For reading the query command's filters
 
-import requests  # HTTP client for the ENTSOG API.
+import requests  # For the HTTP errors the CLI reports
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
-from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
-from wrapkit.io import write_frame
-from wrapkit.log import configure_logging
-
-from pyentsog.client import EntsogClient, _log
-from pyentsog.frames import _INTERCONNECTION_COLUMNS
-from pyentsog.indicators import (
-    CAPACITY_INDICATORS,
+from wrapkit.cli import (
+    as_text,  # For passing Fire values on as text
+    resolve_out,  # For sending bare file names to outputs/
+    run,  # For running the Fire CLI with one-line errors
+    set_parse_fns,  # For keeping raw arguments as text
 )
-from pyentsog.models import DATASETS, _dataset
+from wrapkit.io import write_frame  # For writing a result to a file
+from wrapkit.log import configure_logging  # For the CLI's console and file logging
+
+from pyentsog.client import EntsogClient, _log  # For the client and the package logger
+from pyentsog.frames import _INTERCONNECTION_COLUMNS  # For the interconnection columns
+from pyentsog.indicators import (
+    CAPACITY_INDICATORS,  # For the default capacity indicators
+)
+from pyentsog.models import DATASETS, _dataset  # For the datasets and their lookup
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    from collections.abc import Sequence
+    from collections.abc import Sequence  # For the compact column list's type
 
-    import pandas as pd
+    import pandas as pd  # For the frame type in annotations
 
-    from pyentsog.models import PeriodType
+    from pyentsog.models import PeriodType  # For the period type in annotations
 
 
 # Marks the handlers the CLI installs, so reconfiguring replaces them.
@@ -100,7 +105,7 @@ _UPDATE_ARGS: dict[str, frozenset[str]] = {
 
 def _split(value: object) -> list[str] | None:
     """
-    Split a CLI multi-value argument on ``;`` or ``,``.
+    This function splits a CLI multi-value argument on ``;`` or ``,``.
 
     Args:
         value (object): The raw argument (a string, or a tuple Fire made).
@@ -117,7 +122,7 @@ def _split(value: object) -> list[str] | None:
 
 class _Cli:
     """
-    Command-line facade over :class:`EntsogClient`, exposed through python-fire.
+    This class is the command-line facade over :class:`EntsogClient`, exposed through python-fire.
 
     Each method becomes a subcommand. Tables are returned as text; with
     ``--out`` the result is written instead (the suffix picks CSV, Excel,
@@ -130,7 +135,7 @@ class _Cli:
 
     def __init__(self, log_level: str = "WARNING", log_file: str | None = None) -> None:
         """
-        Set up CLI logging and a default :class:`EntsogClient`.
+        This method sets up CLI logging and a default :class:`EntsogClient`.
 
         Tests replace ``_client`` with a client fed by a fake API.
 
@@ -152,7 +157,7 @@ class _Cli:
     @staticmethod
     def _show(frame: pd.DataFrame, out: str | None, compact: Sequence[str] = ()) -> str:
         """
-        Render a frame as text, or write it to ``out``.
+        This method renders a frame as text, or writes it to ``out``.
 
         Args:
             frame (pd.DataFrame): The result.
@@ -173,7 +178,7 @@ class _Cli:
 
     def indicators(self) -> str:
         """
-        List the indicators, spelled as the API expects.
+        This method lists the indicators, spelled as the API expects.
 
         Returns:
             str: The table rendered as text.
@@ -184,7 +189,7 @@ class _Cli:
         self, country: str | None = None, out: str | None = None, *, full: bool = False
     ) -> str:
         """
-        List the operators.
+        This method lists the operators.
 
         Args:
             country (str | None): Keep operators of this country.
@@ -198,7 +203,7 @@ class _Cli:
 
     def balancing_zones(self, out: str | None = None, *, full: bool = False) -> str:
         """
-        List the balancing zones.
+        This method lists the balancing zones.
 
         Args:
             out (str | None): Write here instead of printing.
@@ -211,7 +216,7 @@ class _Cli:
 
     def connection_points(self, out: str | None = None, *, full: bool = False) -> str:
         """
-        List the main points on the platform's map.
+        This method lists the main points on the platform's map.
 
         Args:
             out (str | None): Write here instead of printing.
@@ -234,7 +239,7 @@ class _Cli:
         full: bool = False,
     ) -> str:
         """
-        List the interconnections, with their point-direction keys.
+        This method lists the interconnections, with their point-direction keys.
 
         Args:
             country (str | None): A country on either side.
@@ -264,7 +269,7 @@ class _Cli:
         full: bool = False,
     ) -> str:
         """
-        List the operator point directions.
+        This method lists the operator point directions.
 
         Args:
             operator (str | None): An operator key.
@@ -296,7 +301,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Fetch point data for any indicators.
+        This method fetches point data for any indicators.
 
         Args:
             indicators (str): Indicators, e.g. ``"Physical Flow;Nomination"``.
@@ -343,7 +348,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Fetch physical flows by point, operator and direction.
+        This method fetches physical flows by point, operator and direction.
 
         Args:
             start (str): Inclusive first gas day or period.
@@ -387,7 +392,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Fetch daily firm and interruptible capacities.
+        This method fetches daily firm and interruptible capacities.
 
         Args:
             start (str): Inclusive first gas day or period.
@@ -433,7 +438,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Fetch daily zone data by balancing zone.
+        This method fetches daily zone data by balancing zone.
 
         Args:
             start (str): Inclusive first gas day or period.
@@ -473,7 +478,7 @@ class _Cli:
         out: str | None = None,
     ) -> str:
         """
-        Read any endpoint (interruptions, urgentmarketmessages, cmpauctions, ...).
+        This method reads any endpoint (interruptions, urgentmarketmessages, cmpauctions, ...).
 
         Args:
             endpoint (str): The endpoint name.
@@ -507,7 +512,7 @@ class _Cli:
         adjacent_systems: str | None = None,
     ) -> str:
         """
-        Incrementally update a tidy CSV and report the row count.
+        This method updates a tidy CSV incrementally and reports the row count.
 
         Args:
             path (str): CSV to create or update; a bare name goes to ``outputs/``.
@@ -558,7 +563,7 @@ class _Cli:
 
 def _period(value: object) -> PeriodType:
     """
-    Validate a CLI period type.
+    This function validates a CLI period type.
 
     Args:
         value (object): ``day`` or ``hour``, any case.
@@ -585,7 +590,7 @@ set_parse_fns(_Cli, dict.fromkeys(_RAW_TEXT_ARGS, str))
 
 def main() -> None:
     """
-    Run the Fire-generated command-line interface.
+    This function runs the Fire-generated command-line interface.
 
     An expected error (bad date, zone or indicator, HTTP failure) prints a
     concise ``Error: ...`` message on stderr and exits with code 1 (a
@@ -602,7 +607,7 @@ def main() -> None:
 
 def _utf8_pipes() -> None:
     """
-    Write UTF-8 to stdout and stderr when they are pipes or files.
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so non-ASCII text (accented operator and point names) piped
@@ -619,7 +624,7 @@ def _utf8_pipes() -> None:
 
 def cli() -> None:
     """
-    Run the ``entsog-api`` console script (and ``python -m pyentsog``).
+    This function runs the ``entsog-api`` console script (and ``python -m pyentsog``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``; this returns ``None``, so a successful command exits 0

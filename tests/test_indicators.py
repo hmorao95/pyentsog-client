@@ -1,18 +1,18 @@
-"""Tests for :mod:`pyentsog.indicators`."""
+"""This module tests :mod:`pyentsog.indicators`."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
 from pyentsog import (
-    CAPACITY_INDICATORS,
-    INDICATORS,
-    ZONE_INDICATORS,
-    EntsogClient,
-    indicators,
+    CAPACITY_INDICATORS,  # For the capacity indicators
+    INDICATORS,  # For the point indicators
+    ZONE_INDICATORS,  # For the zone indicators
+    EntsogClient,  # For the indicators table
+    indicators,  # For the spelling helper
 )
 
 
 def test_indicator_spelling() -> None:
-    """Indicators are matched case-insensitively and plural aliases fixed."""
+    """This function checks that indicators are matched case-insensitively and plural aliases fixed."""
     assert indicators._indicator(" physical flow ") == "Physical Flow"
     assert indicators._indicator("FIRM BOOKED") == "Firm Booked"
     assert indicators._indicator("Nominations") == "Nomination"
@@ -24,7 +24,7 @@ def test_indicator_spelling() -> None:
 
 
 def test_indicators_table() -> None:
-    """The indicators table lists point and zone indicators with groups."""
+    """This function checks that the indicators table lists point and zone indicators with groups."""
     table = EntsogClient.indicators()
     assert list(table.columns) == ["indicator", "dataset", "group"]
     assert len(table) == len(INDICATORS) + len(ZONE_INDICATORS)

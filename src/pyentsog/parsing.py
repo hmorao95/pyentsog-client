@@ -1,27 +1,35 @@
 """
-Pure helpers that read the ENTSOG API's answers and the caller's filters; no HTTP.
+This module provides pure helpers that read the ENTSOG API's answers and the caller's filters, with no HTTP.
 
 They turn field names into snake_case, normalise filter values, split date
 ranges into gas days and month-sized chunks, and pull the rows and the page
 size out of an answer.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import math  # Spots NaN filter values.
-import re  # Field-name casing, endpoint names and error pages.
-from collections.abc import Iterable  # Tells one filter value from several.
-from typing import TYPE_CHECKING, Any, TypeGuard
+import math  # For spotting NaN filter values
+import re  # For recognising acronym-prefixed field names
+from collections.abc import Iterable  # For telling one filter value from several
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For loose JSON and Series types
+    TypeGuard,  # For narrowing in _is_many
+)
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For dates, missing values and frames
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
-from wrapkit.frames import period_end, period_start, snake
+from wrapkit.frames import (
+    period_end,  # For the end of a period label
+    period_start,  # For the start of a period label
+    snake,  # For snake_case field names
+)
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    import datetime as dt
-    from collections.abc import Mapping, Sequence
+    import datetime as dt  # For date bounds in annotations
+    from collections.abc import Mapping, Sequence  # For answer and row types
 
 
 # The body of the 404 answer to a query that matches nothing.
@@ -37,7 +45,7 @@ _SNAKE_FIXES = {"validto": "valid_to"}
 
 def _snake(name: str) -> str:
     """
-    Convert an ENTSOG field name to snake_case.
+    This function converts an ENTSOG field name to snake_case.
 
     Keeps acronyms together, including the platform's lower-case-first
     spellings: ``tSOCountry`` becomes ``tso_country``, ``isCAMRelevant``
@@ -59,7 +67,7 @@ def _snake(name: str) -> str:
 
 def _as_list(values: str | Iterable[object] | None) -> list[str]:
     """
-    Normalise a filter value to a list of non-empty strings.
+    This function normalises a filter value to a list of non-empty strings.
 
     A single string is one value. ``None`` gives an empty list, and missing
     entries (``None``, ``NaN``, ``pd.NA``, as in a column of
@@ -80,7 +88,7 @@ def _as_list(values: str | Iterable[object] | None) -> list[str]:
 
 def _filter(values: str | Iterable[object] | None, name: str) -> list[str] | None:
     """
-    Normalise an optional filter argument, refusing an empty one.
+    This function normalises an optional filter argument, refusing an empty one.
 
     ``None`` means no filter. A filter that is given but holds no value (an
     empty list or string, or only missing entries, as in an empty column of
@@ -111,7 +119,7 @@ def _filter(values: str | Iterable[object] | None, name: str) -> list[str] | Non
 
 def _missing(value: object) -> bool:
     """
-    Tell whether a scalar is a missing value.
+    This function tells whether a scalar is a missing value.
 
     Args:
         value (object): Any value.
@@ -126,7 +134,7 @@ def _missing(value: object) -> bool:
 
 def _is_many(value: object) -> TypeGuard[Iterable[object]]:
     """
-    Tell a list of filter values from a single one.
+    This function tells a list of filter values from a single one.
 
     Args:
         value (object): A filter value.
@@ -139,7 +147,7 @@ def _is_many(value: object) -> TypeGuard[Iterable[object]]:
 
 def _strip_key(value: object) -> str:
     """
-    Normalise a balancing-zone or country key for comparison.
+    This function normalises a balancing-zone or country key for comparison.
 
     Zone keys are padded with dashes to different lengths (``ES---------``,
     ``FR----------``), so ``"ES"`` and ``"es"`` should match ``ES---------``.
@@ -155,7 +163,7 @@ def _strip_key(value: object) -> str:
 
 def _matches(series: pd.Series[Any], wanted: Iterable[str]) -> pd.Series[bool]:
     """
-    Flag the cells of a key column that equal one of the wanted keys.
+    This function flags the cells of a key column that equal one of the wanted keys.
 
     Args:
         series (pd.Series[Any]): A key column (missing cells never match).
@@ -171,7 +179,7 @@ def _matches(series: pd.Series[Any], wanted: Iterable[str]) -> pd.Series[bool]:
 
 def _direction(value: str | None) -> str | None:
     """
-    Validate a flow direction.
+    This function validates a flow direction.
 
     Args:
         value (str | None): ``entry``, ``exit`` (any case) or ``None``.
@@ -195,7 +203,7 @@ def _days(
     start: str | dt.date, end: str | dt.date | None
 ) -> tuple[pd.Timestamp, pd.Timestamp]:
     """
-    Turn inclusive period bounds into the first and last gas day.
+    This function turns inclusive period bounds into the first and last gas day.
 
     A bound is a period: ``2024``, ``2024-Q2``, ``2024-06`` or a day. ``start``
     is the first day of its period and ``end`` the last day of its period
@@ -234,7 +242,7 @@ def _month_chunks(
     first: pd.Timestamp, last: pd.Timestamp, months: int
 ) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
     """
-    Split an inclusive range of days at calendar-month boundaries.
+    This function splits an inclusive range of days at calendar-month boundaries.
 
     Args:
         first (pd.Timestamp): First day.
@@ -259,7 +267,7 @@ def _month_chunks(
 
 def _iso_day(stamp: pd.Timestamp) -> str:
     """
-    Format a day as the API's ``YYYY-MM-DD``.
+    This function formats a day as the API's ``YYYY-MM-DD``.
 
     Args:
         stamp (pd.Timestamp): The day.
@@ -272,7 +280,7 @@ def _iso_day(stamp: pd.Timestamp) -> str:
 
 def _is_no_data(body: object) -> bool:
     """
-    Tell whether an answer is the platform's "No result found" message.
+    This function tells whether an answer is the platform's "No result found" message.
 
     Args:
         body (object): The decoded JSON.
@@ -285,7 +293,7 @@ def _is_no_data(body: object) -> bool:
 
 def _records(payload: Mapping[str, Any], endpoint: str) -> list[dict[str, Any]]:
     """
-    Pull the list of rows out of an answer.
+    This function pulls the list of rows out of an answer.
 
     Args:
         payload (Mapping[str, Any]): The decoded ``{"meta": ..., name: [...]}``.
@@ -308,7 +316,7 @@ def _records(payload: Mapping[str, Any], endpoint: str) -> list[dict[str, Any]]:
 
 def _page_size(payload: Mapping[str, Any], default: int) -> int:
     """
-    Return how many rows a page held before the server's own filtering.
+    This function returns how many rows a page held before the server's own filtering.
 
     Args:
         payload (Mapping[str, Any]): The decoded page.
@@ -327,7 +335,7 @@ def _page_size(payload: Mapping[str, Any], default: int) -> int:
 
 def _frame(rows: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
     """
-    Build a DataFrame from API rows with snake_case column names.
+    This function builds a DataFrame from API rows with snake_case column names.
 
     Args:
         rows (Sequence[Mapping[str, Any]]): The decoded rows.

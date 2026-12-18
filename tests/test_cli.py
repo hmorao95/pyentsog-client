@@ -1,26 +1,26 @@
-"""Tests for :mod:`pyentsog.cli`; the network is faked throughout."""
+"""This module tests :mod:`pyentsog.cli`; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import sys
-from pathlib import Path
-from typing import Any
+import sys  # For faking the command-line arguments and streams
+from pathlib import Path  # For the output paths
+from typing import Any  # For the CLI fixture's loose type
 
-import fire
-import pandas as pd
-import pytest
+import fire  # For running the CLI class through Fire
+import pandas as pd  # For reading back the Parquet output
+import pytest  # For fixtures, monkeypatching and raises checks
 
 from fakes import (
-    ES_EXIT,
-    FR_ENTRY,
-    FakeEntsog,
+    ES_EXIT,  # For the Spanish exit point direction
+    FR_ENTRY,  # For the French entry point direction
+    FakeEntsog,  # For the fake service
 )
-from pyentsog import CAPACITY_INDICATORS
-from pyentsog import cli as entsog_cli
+from pyentsog import CAPACITY_INDICATORS  # For the default capacity indicators
+from pyentsog import cli as entsog_cli  # For the CLI module under test
 
 
 def test_cli_refuses_empty_filters(cli: Any, fake: FakeEntsog) -> None:
-    """A CLI filter of separators only is an error, not an unfiltered query."""
+    """This function checks that a CLI filter of separators only is an error, not an unfiltered query."""
     with pytest.raises(ValueError, match="zones was given but holds no value"):
         fire.Fire(
             cli,
@@ -30,7 +30,7 @@ def test_cli_refuses_empty_filters(cli: Any, fake: FakeEntsog) -> None:
 
 
 def test_cli_reference(cli: Any, tmp_path: Path) -> None:
-    """Reference commands print tables or write files."""
+    """This function checks that reference commands print tables or write files."""
     assert "Wobbe Index" in fire.Fire(cli, command=["indicators"])
     assert "Alfagas" in fire.Fire(cli, command=["operators", "--country", "ES"])
     assert "bz_eic_code" in fire.Fire(cli, command=["balancing-zones"])
@@ -51,7 +51,7 @@ def test_cli_reference(cli: Any, tmp_path: Path) -> None:
 
 
 def test_cli_operational(cli: Any, fake: FakeEntsog, tmp_path: Path) -> None:
-    """Point-data commands split their lists and keep the compact columns."""
+    """This function checks that point-data commands split their lists and keep the compact columns."""
     text = fire.Fire(
         cli,
         command=[
@@ -120,7 +120,7 @@ def test_cli_operational(cli: Any, fake: FakeEntsog, tmp_path: Path) -> None:
 
 
 def test_cli_zone_and_query(cli: Any, fake: FakeEntsog) -> None:
-    """Zone data and the generic query from the command line."""
+    """This function checks that zone data and the generic query work from the command line."""
     text = fire.Fire(
         cli,
         command=[
@@ -165,7 +165,7 @@ def test_cli_zone_and_query(cli: Any, fake: FakeEntsog) -> None:
 
 
 def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEntsog) -> None:
-    """update-csv creates the file, then applies the look-back."""
+    """This function checks that update-csv creates the file, then applies the look-back."""
     command = [
         "update-csv",
         "flows.csv",
@@ -190,7 +190,7 @@ def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEntsog) -> None:
 
 
 def test_split_and_period() -> None:
-    """Multi-value arguments split on ; or , and period types are checked."""
+    """This function checks that multi-value arguments split on ; or , and period types are checked."""
     assert entsog_cli._split(None) is None
     assert entsog_cli._split("a; b,,c") == ["a", "b", "c"]
     assert entsog_cli._split(("ES", "FR")) == ["ES", "FR"]
@@ -203,7 +203,7 @@ def test_split_and_period() -> None:
 def test_main_turns_errors_into_exit_code(
     cli: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Expected errors print one line and exit 1."""
+    """This function checks that expected errors print one line and exit 1."""
     monkeypatch.setattr(
         sys,
         "argv",
@@ -218,7 +218,7 @@ def test_main_turns_errors_into_exit_code(
 def test_main_runs_and_logs_to_file(
     cli: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """main() runs a command and writes the log file."""
+    """This function checks that main() runs a command and writes the log file."""
     monkeypatch.setattr(
         sys,
         "argv",
@@ -241,20 +241,20 @@ def test_main_runs_and_logs_to_file(
 
 
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Piped standard streams are switched to UTF-8."""
+    """This function checks that piped standard streams are switched to UTF-8."""
 
     class Stream:
         def __init__(self) -> None:
-            """Start in the Windows ANSI code page."""
+            """This method starts in the Windows ANSI code page."""
             self.encoding = "cp1252"
 
         @staticmethod
         def isatty() -> bool:
-            """Pretend to be a pipe."""
+            """This method pretends to be a pipe."""
             return False
 
         def reconfigure(self, encoding: str) -> None:
-            """Take the new encoding."""
+            """This method takes the new encoding."""
             self.encoding = encoding
 
     piped = Stream()
@@ -266,7 +266,7 @@ def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_cli_runs_main_and_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The console-script target sets up the pipes, runs main and returns None."""
+    """This function checks that the console-script target sets up the pipes, runs main and returns None."""
     calls: list[str] = []
     monkeypatch.setattr(entsog_cli, "_utf8_pipes", lambda: calls.append("pipes"))
     monkeypatch.setattr(entsog_cli, "main", lambda: calls.append("main"))

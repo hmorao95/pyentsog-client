@@ -1,20 +1,20 @@
-"""Tests for :mod:`pyentsog.frames`: typed frames and the tidy shape; no network."""
+"""This module tests :mod:`pyentsog.frames`: typed frames and the tidy shape, with no network."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pandas as pd
-import polars as pl
-import pytest
+import pandas as pd  # For the expected date
+import polars as pl  # For checking the polars result
+import pytest  # For raises checks
 
 from fakes import (
-    ES_EXIT,
-    FR_ENTRY,
+    ES_EXIT,  # For the Spanish exit point direction
+    FR_ENTRY,  # For the French entry point direction
 )
-from pyentsog import EntsogClient
+from pyentsog import EntsogClient  # For the client fixture's type
 
 
 def test_operational_data_tidy(client: EntsogClient) -> None:
-    """The tidy shape has the gas day as date and the shared columns."""
+    """This function checks that the tidy shape has the gas day as date and the shared columns."""
     tidy = client.operational_data(
         "Physical Flow", "2024-01-01", "2024-01-03", [ES_EXIT, FR_ENTRY], tidy=True
     )
@@ -36,7 +36,7 @@ def test_operational_data_tidy(client: EntsogClient) -> None:
 
 
 def test_aggregated_data_tidy(client: EntsogClient) -> None:
-    """Zone data in the tidy shape, sorted by its dimensions."""
+    """This function checks that zone data comes in the tidy shape, sorted by its dimensions."""
     tidy = client.aggregated_data("2024-01-01", "2024-01-02", zones="ES", tidy=True)
     assert list(tidy.columns) == [
         "date",

@@ -1,5 +1,5 @@
 """
-Client and helpers for the ENTSOG Transparency Platform API.
+This module provides the client and helpers for the ENTSOG Transparency Platform API.
 
 ENTSOG, the European Network of Transmission System Operators for Gas,
 publishes the gas transmission data that EU regulation 715/2009 requires on
@@ -59,67 +59,81 @@ Command line:
     entsog-api update-csv flows.csv operational --indicators "Physical Flow" --start 2020
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import re  # Field-name casing, endpoint names and error pages.
-from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload, override
+import re  # For endpoint names and HTML error pages
+from pathlib import Path  # For the output paths
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For loose JSON and filter types
+    Literal,  # For the as_polars overload flags
+    overload,  # For the signatures per output type
+    override,  # For marking the BaseClient hooks
+)
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For the data frames returned
 
 # Shared plumbing of the wrappers (the client base, logging, retries, frames, CLI).
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.incremental import read_existing, select_new, upsert
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import as_polars as _to_polars  # For the polars conversion
+from wrapkit.http import RateLimit, RetryPolicy  # For the rate limit and retry rules
+from wrapkit.incremental import (
+    read_existing,  # For reading the stored extract
+    select_new,  # For picking new and revised rows
+    upsert,  # For merging fresh rows into the CSV
+)
+from wrapkit.io import write_frame  # For writing datasets to files
+from wrapkit.log import package_logger  # For the package's logger
 
 from pyentsog.frames import (
-    _INTERCONNECTION_COLUMNS,
-    _OPERATOR_COLUMNS,
-    _POINT_COLUMNS,
-    _POINT_DIRECTION_COLUMNS,
-    _ZONE_COLUMNS,
-    _data_frame,
-    _keep,
-    _point_direction,
-    _to_tidy,
+    _INTERCONNECTION_COLUMNS,  # For the curated interconnection columns
+    _OPERATOR_COLUMNS,  # For the curated operator columns
+    _POINT_COLUMNS,  # For the curated point columns
+    _POINT_DIRECTION_COLUMNS,  # For the curated point-direction columns
+    _ZONE_COLUMNS,  # For the curated zone columns
+    _data_frame,  # For typing time-series rows
+    _keep,  # For keeping the curated columns
+    _point_direction,  # For building point-direction keys
+    _to_tidy,  # For the tidy shape
 )
 from pyentsog.indicators import (
-    _INDICATOR_GROUPS,
-    CAPACITY_INDICATORS,
-    INDICATORS,
-    ZONE_INDICATORS,
-    _indicator,
+    _INDICATOR_GROUPS,  # For the indicators table's groups
+    CAPACITY_INDICATORS,  # For the default capacity indicators
+    INDICATORS,  # For the indicator hint in errors
+    ZONE_INDICATORS,  # For the zone indicators in the table
+    _indicator,  # For the API's spelling of an indicator
 )
-from pyentsog.models import DATASETS, _dataset
+from pyentsog.models import DATASETS, _dataset  # For the datasets and their lookup
 from pyentsog.parsing import (
-    _as_list,
-    _days,
-    _direction,
-    _filter,
-    _frame,
-    _is_many,
-    _is_no_data,
-    _iso_day,
-    _matches,
-    _month_chunks,
-    _page_size,
-    _records,
-    _strip_key,
+    _as_list,  # For normalising filter values to lists
+    _days,  # For the first and last gas day
+    _direction,  # For validating a flow direction
+    _filter,  # For refusing empty filters
+    _frame,  # For building frames from rows
+    _is_many,  # For telling several filter values from one
+    _is_no_data,  # For spotting no-data answers
+    _iso_day,  # For the API's date format
+    _matches,  # For filtering key columns
+    _month_chunks,  # For splitting ranges into months
+    _page_size,  # For a page's raw row count
+    _records,  # For the rows of an answer
+    _strip_key,  # For comparing zone keys loosely
 )
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    import datetime as dt
-    from collections.abc import Iterable, Mapping, Sequence
+    import datetime as dt  # For date bounds in annotations
+    from collections.abc import (
+        Iterable,  # For filter values given as lists
+        Mapping,  # For query filters and answers
+        Sequence,  # For query parameters
+    )
 
-    import polars as pl
-    import requests
-    from wrapkit.io import FrameFormat
+    import polars as pl  # For the polars return types
+    import requests  # For the session and response types
+    from wrapkit.io import FrameFormat  # For the output format type
 
-    from pyentsog.models import Dataset, PeriodType
+    from pyentsog.models import Dataset, PeriodType  # For the dataset and period types
 
 
 # Package name.
@@ -174,7 +188,7 @@ _log = package_logger(_PACKAGE)
 
 def _squash(text: str) -> str:
     """
-    Strip HTML tags and collapse whitespace.
+    This function strips HTML tags and collapses whitespace.
 
     Args:
         text (str): A fragment of HTML or text.
@@ -187,7 +201,7 @@ def _squash(text: str) -> str:
 
 def _error_text(resp: requests.Response) -> str:
     """
-    Extract a short message from an error answer.
+    This function extracts a short message from an error answer.
 
     The API answers bad requests with JSON (``{"title": ..., "detail": ...}``)
     and heavy queries with an HTML page whose heading and first paragraph
@@ -226,7 +240,7 @@ def _error_text(resp: requests.Response) -> str:
 # --------------------------------------------------------------------------- #
 class EntsogClient(BaseClient):
     """
-    Client for the ENTSOG Transparency Platform API.
+    This class is the client for the ENTSOG Transparency Platform API.
 
     One instance lists the reference data (operators, points, balancing
     zones, interconnections, operator point directions) and pulls point and
@@ -276,7 +290,7 @@ class EntsogClient(BaseClient):
         session: requests.Session | None = None,
     ) -> None:
         """
-        Initialise the client; performs no network access.
+        This method initialises the client; it performs no network access.
 
         Args:
             timeout (float): Per-request timeout in seconds.
@@ -309,7 +323,7 @@ class EntsogClient(BaseClient):
     @override
     def _repr_fields(self) -> dict[str, object]:
         """
-        Return what ``repr`` shows: ``EntsogClient(chunk_months=...)``.
+        This method returns what ``repr`` shows: ``EntsogClient(chunk_months=...)``.
 
         Returns:
             dict[str, object]: ``chunk_months`` alone.
@@ -322,7 +336,7 @@ class EntsogClient(BaseClient):
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
         """
-        Turn an HTTP error into a short message; "No result found" passes.
+        This method turns an HTTP error into a short message; "No result found" passes.
 
         The "No result found" 404 is not an error: :meth:`_request` reads it
         as an empty answer.
@@ -351,7 +365,7 @@ class EntsogClient(BaseClient):
         self, endpoint: str, params: Sequence[tuple[str, str]] = ()
     ) -> dict[str, Any] | None:
         """
-        Perform one GET below :data:`BASE_URL` and return the decoded JSON.
+        This method performs one GET below :data:`BASE_URL` and returns the decoded JSON.
 
         Calls the API (retrying 429/502/503/504 answers and dropped
         connections) and turns an HTTP error into a short message. The "No
@@ -394,7 +408,7 @@ class EntsogClient(BaseClient):
         max_rows: int | None = None,
     ) -> list[dict[str, Any]]:
         """
-        Fetch every row of a query, page by page.
+        This method fetches every row of a query, page by page.
 
         A page may hold fewer rows than asked for although more follow (the
         server filters each page after cutting it), so paging stops when
@@ -441,7 +455,7 @@ class EntsogClient(BaseClient):
         max_rows: int | None = None,
     ) -> pd.DataFrame:
         """
-        Read any endpoint into a DataFrame, paging automatically.
+        This method reads any endpoint into a DataFrame, paging automatically.
 
         For the endpoints without a dedicated method: ``interruptions``,
         ``urgentmarketmessages``, ``cmpauctions``, ``cmpunavailables``,
@@ -490,7 +504,7 @@ class EntsogClient(BaseClient):
     @staticmethod
     def indicators() -> pd.DataFrame:
         """
-        List the indicators, spelled as the API expects.
+        This method lists the indicators, spelled as the API expects.
 
         Indicator names are case-sensitive on the platform; the methods of this
         client accept any capitalisation of these names and fix it.
@@ -516,7 +530,7 @@ class EntsogClient(BaseClient):
         self, country: str | None = None, *, full: bool = False
     ) -> pd.DataFrame:
         """
-        List the operators: TSOs, storage and LNG operators, and others.
+        This method lists the operators: TSOs, storage and LNG operators, and others.
 
         Args:
             country (str | None): Keep operators of this country (``"ES"``).
@@ -534,7 +548,7 @@ class EntsogClient(BaseClient):
 
     def balancing_zones(self, *, full: bool = False) -> pd.DataFrame:
         """
-        List the balancing zones.
+        This method lists the balancing zones.
 
         Zone keys are padded with dashes (``ES---------``, ``FR----------``);
         wherever this client takes a zone, the key without the dashes
@@ -550,7 +564,7 @@ class EntsogClient(BaseClient):
 
     def connection_points(self, *, full: bool = False) -> pd.DataFrame:
         """
-        List the main points shown on the platform's map.
+        This method lists the main points shown on the platform's map.
 
         Interconnection points (``ITP-``), LNG terminals (``LNG-``), storage
         (``UGS-``), production (``PRD-``), distribution (``DIS-``), final
@@ -576,7 +590,7 @@ class EntsogClient(BaseClient):
         full: bool = False,
     ) -> pd.DataFrame:
         """
-        List the interconnections: each links an exit system to an entry system.
+        This method lists the interconnections: each links an exit system to an entry system.
 
         One row per point and flow direction, from the exiting operator and
         balancing zone to the entering one. ``from_point_direction`` and
@@ -637,7 +651,7 @@ class EntsogClient(BaseClient):
         full: bool = False,
     ) -> pd.DataFrame:
         """
-        List the operator point directions (``operatorpointdirections``).
+        This method lists the operator point directions (``operatorpointdirections``).
 
         Every known combination of operator, point and flow direction,
         sub-points included: the platform's network model. ``point_direction``
@@ -668,7 +682,7 @@ class EntsogClient(BaseClient):
 
     def _zone_keys(self, zones: str | Iterable[str] | None) -> list[str]:
         """
-        Turn balancing zones given loosely (``"ES"``) into exact keys.
+        This method turns balancing zones given loosely (``"ES"``) into exact keys.
 
         Args:
             zones (str | Iterable[str] | None): Zone keys, with or without
@@ -708,7 +722,7 @@ class EntsogClient(BaseClient):
         period_type: str,
     ) -> pd.DataFrame:
         """
-        Fetch a time series in month chunks and type it.
+        This method fetches a time series in month chunks and types it.
 
         Daily ``to`` is inclusive, hourly ``to`` exclusive, so hourly chunks
         ask for one day more. Rows repeated across chunks are dropped (by
@@ -771,7 +785,7 @@ class EntsogClient(BaseClient):
         direction: str | None,
     ) -> list[tuple[str, str]]:
         """
-        Build the filters of a point-data query.
+        This method builds the filters of a point-data query.
 
         Args:
             indicators (str | Iterable[str]): Indicators (any case).
@@ -850,7 +864,7 @@ class EntsogClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Fetch point data: flows, nominations, allocations, capacities, quality.
+        This method fetches point data: flows, nominations, allocations, capacities, quality.
 
         The ``operationaldatas`` endpoint, by point, operator and direction.
         Dates are inclusive gas days (06:00 to 06:00 CET): ``2024``,
@@ -952,7 +966,7 @@ class EntsogClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Physical gas flows by point, operator and direction.
+        This method fetches physical gas flows by point, operator and direction.
 
         :meth:`operational_data` for the ``Physical Flow`` indicator. Both
         operators at a cross-border point report it (one the exit, the other
@@ -1029,7 +1043,7 @@ class EntsogClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Daily firm and interruptible capacities by point, operator and direction.
+        This method fetches daily firm and interruptible capacities by point, operator and direction.
 
         :meth:`operational_data` for the technical, booked and available
         capacities (:data:`CAPACITY_INDICATORS`), in ``kWh/d``.
@@ -1108,7 +1122,7 @@ class EntsogClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Fetch zone data: daily flows summed by balancing zone (``aggregateddata``).
+        This method fetches zone data: daily flows summed by balancing zone (``aggregateddata``).
 
         One row per gas day, zone, operator, direction and adjacent system:
         the neighbouring zone (``TransmissionFR----------``), or ``LNG
@@ -1169,7 +1183,7 @@ class EntsogClient(BaseClient):
 
     def _fetch(self, dataset: str, kwargs: Mapping[str, Any]) -> pd.DataFrame:
         """
-        Run the data method of a dataset for a pandas result.
+        This method runs the data method of a dataset for a pandas result.
 
         Args:
             dataset (str): ``operational`` or ``aggregated``.
@@ -1196,7 +1210,7 @@ class EntsogClient(BaseClient):
         kwargs: Mapping[str, Any],
     ) -> Path:
         """
-        Fetch a dataset and write the result.
+        This method fetches a dataset and writes the result.
 
         Args:
             path (str | Path): Destination.
@@ -1214,7 +1228,7 @@ class EntsogClient(BaseClient):
 
     def to_csv(self, path: str | Path, dataset: str, **kwargs: Any) -> Path:
         """
-        Fetch a dataset and write a CSV.
+        This method fetches a dataset and writes a CSV.
 
         Args:
             path (str | Path): Destination ``.csv`` path.
@@ -1229,7 +1243,7 @@ class EntsogClient(BaseClient):
 
     def to_excel(self, path: str | Path, dataset: str, **kwargs: Any) -> Path:
         """
-        Fetch a dataset and write an Excel workbook (sheet ``data``).
+        This method fetches a dataset and writes an Excel workbook (sheet ``data``).
 
         Timestamps are written without their time zone (in UTC).
 
@@ -1245,7 +1259,7 @@ class EntsogClient(BaseClient):
 
     def to_parquet(self, path: str | Path, dataset: str, **kwargs: Any) -> Path:
         """
-        Fetch a dataset and write a Parquet file.
+        This method fetches a dataset and writes a Parquet file.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -1259,7 +1273,7 @@ class EntsogClient(BaseClient):
 
     def to_json(self, path: str | Path, dataset: str, **kwargs: Any) -> Path:
         """
-        Fetch a dataset and write JSON records (ISO dates).
+        This method fetches a dataset and writes JSON records (ISO dates).
 
         Args:
             path (str | Path): Destination ``.json`` path.
@@ -1283,7 +1297,7 @@ class EntsogClient(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Fetch only the tidy rows missing from an already-extracted set.
+        This method fetches only the tidy rows missing from an already-extracted set.
 
         The file-free building block behind :meth:`update_csv`: it fetches the
         tidy shape and returns the rows whose key (``date`` plus the
@@ -1322,7 +1336,7 @@ class EntsogClient(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Incrementally update a tidy CSV with new and revised rows.
+        This method updates a tidy CSV incrementally with new and revised rows.
 
         The CSV always holds the tidy shape. On the first run the full extract
         from ``start`` is written. Later runs re-fetch only from

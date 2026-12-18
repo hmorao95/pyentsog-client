@@ -1,27 +1,27 @@
 """
-Shape API rows into frames; no HTTP.
+This module shapes API rows into frames, with no HTTP.
 
 The column lists say what the reference lists keep unless ``full=True``;
 the helpers build the ``pointDirection`` keys, the local gas day, the typed
 time-series frame and its tidy shape.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any  # For type-only imports and loose Series types
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For the frames shaped
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
-from wrapkit.frames import tidy_frame
+from wrapkit.frames import tidy_frame  # For the shared tidy layout
 
-from pyentsog.parsing import _frame
+from pyentsog.parsing import _frame  # For building frames from rows
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping, Sequence  # For row and column types
 
-    from pyentsog.models import Dataset
+    from pyentsog.models import Dataset  # For the dataset type in annotations
 
 
 # A gas day starts at 06:00 Central European (summer) time, the wall-clock
@@ -132,7 +132,7 @@ def _point_direction(
     frame: pd.DataFrame, operator: str, point: str, direction: str
 ) -> pd.Series[Any]:
     """
-    Build the ``pointDirection`` key: operator, point and direction run together.
+    This function builds the ``pointDirection`` key: operator, point and direction run together.
 
     Args:
         frame (pd.DataFrame): The reference rows.
@@ -150,7 +150,7 @@ def _point_direction(
 
 def _keep(frame: pd.DataFrame, columns: Sequence[str], *, full: bool) -> pd.DataFrame:
     """
-    Keep the curated reference columns that are present, unless ``full``.
+    This function keeps the curated reference columns that are present, unless ``full``.
 
     Args:
         frame (pd.DataFrame): The full reference frame.
@@ -167,7 +167,7 @@ def _keep(frame: pd.DataFrame, columns: Sequence[str], *, full: bool) -> pd.Data
 
 def _local_gas_day(period_from: pd.Series[Any]) -> pd.Series[Any]:
     """
-    Return the gas day of each period start.
+    This function returns the gas day of each period start.
 
     The API writes times in Central European (summer) time, and a gas day runs
     from 06:00 to 06:00 local time, so the gas day is the date of the local
@@ -190,7 +190,7 @@ def _local_gas_day(period_from: pd.Series[Any]) -> pd.Series[Any]:
 
 def _data_frame(rows: Sequence[Mapping[str, Any]], spec: Dataset) -> pd.DataFrame:
     """
-    Type the rows of a time-series answer.
+    This function types the rows of a time-series answer.
 
     Adds a ``gas_day`` column first; ``period_from``, ``period_to`` and
     ``last_update_date_time`` become UTC timestamps and ``value`` float. Rows
@@ -221,7 +221,7 @@ def _data_frame(rows: Sequence[Mapping[str, Any]], spec: Dataset) -> pd.DataFram
 
 def _to_tidy(frame: pd.DataFrame, spec: Dataset, period_type: str) -> pd.DataFrame:
     """
-    Reshape typed rows to the tidy long shape.
+    This function reshapes typed rows to the tidy long shape.
 
     ``date`` is the gas day for daily data and the hour's start in UTC
     (timezone-naive) for hourly data. Rows without a value (exemptions and

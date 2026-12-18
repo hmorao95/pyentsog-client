@@ -1,15 +1,15 @@
-"""Tests for the package interface: exports and versions."""
+"""This module tests the package interface: exports and versions."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path
+from pathlib import Path  # For the repository root
 
-import pyentsog
-from pyentsog import cli
+import pyentsog  # For the package's version and exports
+from pyentsog import cli  # For the CLI's main function
 
 
 def test_version_matches_citation() -> None:
-    """The version in pyproject.toml, CITATION.cff and the package agree."""
+    """This function checks that the version in pyproject.toml, CITATION.cff and the package agree."""
     root = Path(__file__).resolve().parents[1]
     pyproject = (root / "pyproject.toml").read_text("utf-8")
     citation = (root / "CITATION.cff").read_text("utf-8")
@@ -19,7 +19,7 @@ def test_version_matches_citation() -> None:
 
 
 def test_public_names() -> None:
-    """The package exports the same names as before the move to modules."""
+    """This function checks that the package exports the same names as before the move to modules."""
     assert sorted(pyentsog.__all__) == [
         "BASE_URL",
         "CAPACITY_INDICATORS",

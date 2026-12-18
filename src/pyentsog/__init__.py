@@ -1,5 +1,5 @@
 """
-Public package interface for :mod:`pyentsog`.
+This module is the public package interface for :mod:`pyentsog`.
 
 This package wraps the ENTSOG Transparency Platform API, which publishes
 European gas transmission data: physical flows, nominations, allocations and
@@ -21,12 +21,20 @@ Exports:
     main: Entry point for the ``python-fire`` command-line interface.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pyentsog.cli import main
-from pyentsog.client import BASE_URL, RATE_LIMIT, EntsogClient
-from pyentsog.indicators import CAPACITY_INDICATORS, INDICATORS, ZONE_INDICATORS
-from pyentsog.models import DATASETS, Dataset
+from pyentsog.cli import main  # For re-exporting the CLI entry point
+from pyentsog.client import (
+    BASE_URL,  # For re-exporting the API root URL
+    RATE_LIMIT,  # For re-exporting the request limit
+    EntsogClient,  # For re-exporting the client class
+)
+from pyentsog.indicators import (
+    CAPACITY_INDICATORS,  # For re-exporting the capacity indicators
+    INDICATORS,  # For re-exporting the point indicators
+    ZONE_INDICATORS,  # For re-exporting the zone indicators
+)
+from pyentsog.models import DATASETS, Dataset  # For re-exporting the dataset records
 
 #: The package version (kept equal to pyproject.toml and CITATION.cff).
 __version__ = "0.2.0"

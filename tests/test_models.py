@@ -1,17 +1,17 @@
-"""Tests for :mod:`pyentsog.models`."""
+"""This module tests :mod:`pyentsog.models`."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
+import pytest  # For raises checks
 
 from pyentsog import (
-    DATASETS,
-    models,
+    DATASETS,  # For the dataset table
+    models,  # For the dataset lookup
 )
 
 
 def test_dataset_lookup() -> None:
-    """Datasets resolve by key, ignoring case."""
+    """This function checks that datasets resolve by key, ignoring case."""
     assert models._dataset(" Operational ").endpoint == "operationaldatas"
     assert DATASETS["aggregated"].endpoint == "aggregateddata"
     with pytest.raises(ValueError, match="Unknown dataset"):

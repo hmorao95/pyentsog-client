@@ -1,13 +1,13 @@
-"""Tests for :mod:`pyentsog.parsing`; no network."""
+"""This module tests :mod:`pyentsog.parsing` without the network."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
+import datetime as dt  # For date bounds
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected timestamps
+import pytest  # For parametrisation, monkeypatching and raises checks
 
-from pyentsog import parsing
+from pyentsog import parsing  # For the helpers under test
 
 
 # --------------------------------------------------------------------------- #
@@ -34,12 +34,12 @@ from pyentsog import parsing
     ],
 )
 def test_snake(raw: str, snake: str) -> None:
-    """Field names become snake_case, acronyms kept together."""
+    """This function checks that field names become snake_case, with acronyms kept together."""
     assert parsing._snake(raw) == snake
 
 
 def test_days_cover_whole_periods(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start and end are inclusive periods; no end means today."""
+    """This function checks that start and end are inclusive periods and no end means today."""
     day = pd.Timestamp
     assert parsing._days("2024", "2024") == (day("2024-01-01"), day("2024-12-31"))
     assert parsing._days("2024-Q2", "2024-Q2") == (day("2024-04-01"), day("2024-06-30"))
@@ -58,7 +58,7 @@ def test_days_cover_whole_periods(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_days_reject_bad_bounds() -> None:
-    """A reversed range or an unparsable label is an error."""
+    """This function checks that a reversed range or an unparsable label is an error."""
     with pytest.raises(ValueError, match="after end"):
         parsing._days("2024-02", "2024-01")
     with pytest.raises(ValueError, match="Cannot parse"):
@@ -66,7 +66,7 @@ def test_days_reject_bad_bounds() -> None:
 
 
 def test_month_chunks() -> None:
-    """Ranges split at calendar months, the last chunk cut at the end."""
+    """This function checks that ranges split at calendar months, the last chunk cut at the end."""
     day = pd.Timestamp
     chunks = parsing._month_chunks(day("2023-12-15"), day("2024-02-10"), 1)
     assert chunks == [
@@ -85,7 +85,7 @@ def test_month_chunks() -> None:
 
 
 def test_small_helpers() -> None:
-    """Lists, keys, directions, no-data answers and page sizes."""
+    """This function checks that the small helpers handle lists, keys, directions, no-data answers and page sizes."""
     assert parsing._as_list(None) == []
     assert parsing._as_list("ES-TSO-9001ITP-90001exit") == ["ES-TSO-9001ITP-90001exit"]
     assert parsing._as_list(pd.Series(["a ", None, "", "b"])) == ["a", "b"]
@@ -106,7 +106,7 @@ def test_small_helpers() -> None:
 
 
 def test_records() -> None:
-    """The row list is found under any key; odd answers are errors."""
+    """This function checks that the row list is found under any key and odd answers are errors."""
     assert parsing._records({"meta": {}, "rows": [{"a": 1}, "junk"]}, "x") == [{"a": 1}]
     assert parsing._records({"message": "No result found"}, "x") == []
     with pytest.raises(RuntimeError, match="Unexpected answer for x"):

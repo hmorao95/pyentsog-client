@@ -1,12 +1,12 @@
 """
-The ENTSOG indicators, spelled as the API expects; no HTTP.
+This module lists the ENTSOG indicators, spelled as the API expects, with no HTTP.
 
 :data:`INDICATORS` lists the point indicators, :data:`CAPACITY_INDICATORS` the
 firm and interruptible capacities and :data:`ZONE_INDICATORS` the
 balancing-zone ones. :func:`_indicator` maps any casing to the API's spelling.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
 
@@ -79,7 +79,7 @@ _CANONICAL: dict[str, str] = {
 
 def _indicator(name: str) -> str:
     """
-    Return an indicator in the API's spelling.
+    This function returns an indicator in the API's spelling.
 
     Matching ignores case and surrounding spaces; an unknown name is passed on
     unchanged, so indicators added to the platform later still work.

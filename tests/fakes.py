@@ -1,5 +1,5 @@
 """
-A fake ENTSOG service and a fake HTTP session for the tests.
+This module provides a fake ENTSOG service and a fake HTTP session for the tests.
 
 :class:`FakeEntsog` is a small in-memory ENTSOG service, fed with synthetic
 answers shaped like the live API's (``tests/fixtures``, see ``NOTICE.md``).
@@ -8,16 +8,16 @@ answers the client through :meth:`EntsogClient._request` (the single HTTP
 choke point). :class:`FakeSession` goes underneath that method instead.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-from pathlib import Path
-from typing import Any, cast
+import json  # For reading fixtures and encoding bodies
+from pathlib import Path  # For the fixtures folder
+from typing import Any, cast  # For loose JSON types and casts
 
-import pandas as pd
-import requests
+import pandas as pd  # For gas days and period filters
+import requests  # For the session type the client is given
 
-from pyentsog import EntsogClient
+from pyentsog import EntsogClient  # For the client on a fake session
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -26,19 +26,19 @@ FR_ENTRY = "FR-TSO-9001ITP-90001entry"
 
 
 def load_fixture(name: str) -> dict[str, Any]:
-    """Read one fixture file."""
+    """This function reads one fixture file."""
     return cast("dict[str, Any]", json.loads((FIXTURES / name).read_text("utf-8")))
 
 
 def fixture_rows(name: str) -> list[dict[str, Any]]:
-    """The rows of one fixture file."""
+    """This function returns the rows of one fixture file."""
     payload = load_fixture(name)
     key = next(k for k in payload if k != "meta")
     return cast("list[dict[str, Any]]", payload[key])
 
 
 def gas_day(period_from: str) -> pd.Timestamp:
-    """The gas day of an API period start, as the platform defines it."""
+    """This function returns the gas day of an API period start, as the platform defines it."""
     return (pd.Timestamp(period_from[:19]) - pd.Timedelta(hours=6)).normalize()
 
 
@@ -46,10 +46,10 @@ def gas_day(period_from: str) -> pd.Timestamp:
 # A fake ENTSOG service
 # --------------------------------------------------------------------------- #
 class FakeEntsog:
-    """An in-memory stand-in for the ENTSOG endpoints."""
+    """This class is an in-memory stand-in for the ENTSOG endpoints."""
 
     def __init__(self) -> None:
-        """Load the fixtures."""
+        """This method loads the fixtures."""
         self.calls: list[tuple[str, dict[str, str]]] = []
         self.tables: dict[str, list[dict[str, Any]]] = {
             name: fixture_rows(f"{name}.json")
@@ -72,12 +72,12 @@ class FakeEntsog:
         ]
 
     def data_calls(self, endpoint: str = "operationaldatas") -> list[dict[str, str]]:
-        """The parameters of the requests to one endpoint so far."""
+        """This method returns the parameters of the requests to one endpoint so far."""
         return [q for e, q in self.calls if e == endpoint]
 
     @staticmethod
     def _keep(row: dict[str, Any], query: dict[str, str]) -> bool:
-        """Whether a row passes the equality filters of a query."""
+        """This method tells whether a row passes the equality filters of a query."""
         for param, field in (
             ("indicator", "indicator"),
             ("pointKey", "pointKey"),
@@ -99,7 +99,7 @@ class FakeEntsog:
 
     @staticmethod
     def _dated(row: dict[str, Any], query: dict[str, str]) -> bool:
-        """Whether a row's gas day is inside ``from``/``to`` (``to`` exclusive for hours)."""
+        """This method tells whether a row's gas day is inside ``from``/``to`` (``to`` exclusive for hours)."""
         if "from" not in query or "to" not in query:
             return True
         day = gas_day(row["periodFrom"])
@@ -109,7 +109,7 @@ class FakeEntsog:
         return bool(low <= day <= high)
 
     def request(self, endpoint: str, params: Any = ()) -> dict[str, Any] | None:
-        """Answer one request like the platform would."""
+        """This method answers one request like the platform would."""
         query = dict(params)
         self.calls.append((endpoint, query))
         name = (
@@ -130,10 +130,10 @@ class FakeEntsog:
 
 
 class FakeResponse:
-    """A minimal stand-in for :class:`requests.Response`."""
+    """This class is a minimal stand-in for :class:`requests.Response`."""
 
     def __init__(self, status: int, body: Any = None, text: str = "") -> None:
-        """Set up the fake."""
+        """This method sets up the fake."""
         self.status_code = status
         self._body = body
         self.text = text if body is None else json.dumps(body)
@@ -141,7 +141,7 @@ class FakeResponse:
         self.headers: dict[str, str] = {}
 
     def json(self) -> Any:
-        """Return the decoded body, or fail like a non-JSON answer."""
+        """This method returns the decoded body, or fails like a non-JSON answer."""
         if self._body is None:
             msg = "not JSON"
             raise ValueError(msg)
@@ -149,22 +149,22 @@ class FakeResponse:
 
 
 class FakeSession:
-    """Answers GETs from a queue of responses and records the calls."""
+    """This class answers GETs from a queue of responses and records the calls."""
 
     def __init__(self, *responses: FakeResponse) -> None:
-        """Set up the fake."""
+        """This method sets up the fake."""
         self.responses = list(responses)
         self.calls: list[dict[str, Any]] = []
         self.headers: dict[str, str] = {}
 
     def get(self, url: str, **kwargs: Any) -> FakeResponse:
-        """Return the next queued response."""
+        """This method returns the next queued response."""
         self.calls.append({"url": url, **kwargs})
         return self.responses.pop(0)
 
 
 def session_client(session: FakeSession, **kwargs: Any) -> EntsogClient:
-    """Build a client on a fake session (the test's sleeps are recorded)."""
+    """This function builds a client on a fake session (the test's sleeps are recorded)."""
     return EntsogClient(
         requests_per_second=None,
         session=cast("requests.Session", session),
