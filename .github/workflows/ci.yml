@@ -54,3 +54,33 @@ jobs:
 
       - name: Tests
         run: uv run pytest
+
+  test:
+    # The quality job runs on 3.12; also run the tests on each supported
+    # Python.
+    runs-on: ubuntu-latest
+    env:
+      # Overrides .python-version (3.12) for every uv command in the job.
+      UV_PYTHON: ${{ matrix.python-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --python ${{ matrix.python-version }}
+
+      - name: Tests
+        run: uv run pytest

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- CI also runs the tests on Python 3.12 and 3.13 (a `test` job with a
+  version matrix), as in the other wrappers.
+
 ## [0.2.0] - 2026-12-19
 
 The first release on PyPI (`pip install pyentsog-client`).
