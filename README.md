@@ -1,8 +1,12 @@
 # pyentsog-client
+*This project is independent and not affiliated with or endorsed by ENTSOG.*
+*It was built to make research data extraction from ENTSOG less burdensome and more reproducible: every request is rate-limited and logged.*
 
 [![CI](https://github.com/hmorao95/pyentsog-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyentsog-client/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/pyentsog-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/pyentsog-client/actions/workflows/docs.yml)
 [![PyPI](https://img.shields.io/pypi/v/pyentsog-client.svg)](https://pypi.org/project/pyentsog-client/)
+[![Downloads](https://static.pepy.tech/badge/pyentsog-client/month)](https://pepy.tech/projects/pyentsog-client)
+[![GitHub release](https://img.shields.io/github/v/release/hmorao95/pyentsog-client)](https://github.com/hmorao95/pyentsog-client/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
