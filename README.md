@@ -203,10 +203,11 @@ converts reliably, and `UTC` is accepted but ignored.
 
 ENTSOG publishes no numeric limit. Its
 [terms of use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
-(clause 4.7, read 5 December 2026) forbid automatic extraction that slows the
-platform down and let ENTSOG block users who download 7.5 times more than the
-average user. This client keeps to one request per second (`RATE_LIMIT` in
-`pyentsog`).
+(clause 4.7, read 19 December 2026) do not permit automatic extraction or
+other use that slows the platform down (whether they bar all automatic
+extraction is unclear; see [Data and terms](#data-and-terms)) and let ENTSOG
+block users who download 7.5 times more than the average user. This client
+keeps to one request per second (`RATE_LIMIT` in `pyentsog`).
 
 Every network request waits its turn: each month chunk (`chunk_months`), each
 5,000-row page and each retry. All clients in one
@@ -419,7 +420,7 @@ Data: European Network of Transmission System Operators for Gas (ENTSOG),
 [Transparency Platform](https://transparency.entsog.eu/); the operators
 publish their own data there. Use is governed by the
 [ENTSOG TP Terms and Conditions of Use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
-(TRA0285-16, 8 February 2016; read 5 December 2026):
+(TRA0285-16, 8 February 2016; read 19 December 2026):
 
 - All rights in the content belong to ENTSOG, its members or the credited
   provider; rights are reserved unless the terms say otherwise (art. 3.1).
@@ -429,9 +430,20 @@ publish their own data there. Use is governed by the
   (info@entsog.eu).
 - Cite the source, the section and the download date (art. 4.2):
   "ENTSOG TP [title of the section] [DD-MM-YYYY] https://transparency.entsog.eu/".
-- No automatic extraction or other use that reduces the platform's
-  performance; ENTSOG may block users who download 7.5 times more than the
-  average user (art. 4.7). See [Request limits](#request-limits).
+- ENTSOG may ask you, regularly and at least once a year, for statistics on
+  the circulation of the information or data you use (art. 4.3).
+- Article 4.7 says ENTSOG "does not permit automatic extraction of data or
+  other usage that reduces the performance" of the platform. It can be read
+  two ways: narrowly, automatic extraction is barred only when it slows the
+  platform down; or broadly, all automatic extraction is barred, and the
+  performance condition applies only to "other usage". The terms do not
+  mention the platform's API (`/api/v1`), which this package calls; that
+  ENTSOG offers an API supports the narrow reading, but the terms do not
+  settle it. Ask ENTSOG (info@entsog.eu) if you need certainty. Either way,
+  ENTSOG may block, without notice, anyone whose extraction slows the
+  platform or who downloads 7.5 times more than the average user of the same
+  category, and may claim damages (art. 4.7). See
+  [Request limits](#request-limits).
 
 The files in `tests/fixtures/` are synthetic: made-up codes, names and values
 in the API's shape (see `tests/fixtures/NOTICE.md`).

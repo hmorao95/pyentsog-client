@@ -27,6 +27,11 @@ The first release on PyPI (`pip install pyentsog-client`).
 - The repository, the distribution and the console script are renamed from
   `entsog-api` to `pyentsog-client`, as in the other wrappers; the import name
   `pyentsog` is unchanged. The User-Agent names `pyentsog-client`.
+- "Data and terms" adds art. 4.3 of ENTSOG's terms (ENTSOG may ask for
+  statistics on the data's circulation) and the two readings of art. 4.7:
+  automatic extraction barred only when it slows the platform, or barred
+  altogether. The terms do not mention the API this package calls.
+  "Request limits" points there.
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method" or
   "This function".
