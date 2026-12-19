@@ -11,6 +11,7 @@ import pandas as pd  # For the expected timestamps and NA checks
 import polars as pl  # For checking the polars results
 import pytest  # For fixtures, raises checks and approx
 from wrapkit.http import RateLimitError, Throttle  # For limit errors and throttle waits
+from wrapkit.incremental import SchemaChangeError  # For the shape-change error
 from wrapkit.testing import FakeSession as WrapkitSession  # For a caller's own session
 
 from fakes import (
@@ -703,3 +704,24 @@ def test_update_csv_zone_data(client: EntsogClient, tmp_path: Path) -> None:
     path.write_text("", encoding="utf-8")
     with pytest.raises(ValueError, match="give a start date"):
         client.update_csv(path, "aggregated", zones="ES")
+
+
+def test_update_csv_refuses_another_dataset(
+    client: EntsogClient, tmp_path: Path
+) -> None:
+    """This function checks that updating a zone CSV with point data raises and leaves the file as it was."""
+    path = tmp_path / "zones.csv"
+    client.update_csv(
+        path, "aggregated", start="2024-01-01", end="2024-01-01", zones="ES"
+    )
+    written = path.read_bytes()
+    with pytest.raises(SchemaChangeError):
+        client.update_csv(
+            path,
+            "operational",
+            start="2024-01-01",
+            end="2024-01-02",
+            indicators="Physical Flow",
+            point_directions=[ES_EXIT, FR_ENTRY],
+        )
+    assert path.read_bytes() == written

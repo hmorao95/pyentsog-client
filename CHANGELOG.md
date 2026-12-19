@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- `update_csv` runs on wrapkit's shared update, `update_frame`, instead of
+  chaining the read, select, merge and write steps itself. The look-back
+  start, what it adds, keeps and returns, and the file's bytes are unchanged
+  (it already wrote through `wrapkit.io.write_frame`), but a stored file with
+  other columns (an extract of the other dataset, or of other options) now
+  raises `wrapkit.incremental.SchemaChangeError` instead of being merged into
+  a mixed file, and the file is left as it was.
 - Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
 - Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
   receives is now recorded with its time and hashes, and the client can record
