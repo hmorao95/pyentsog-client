@@ -202,11 +202,12 @@ converts reliably, and `UTC` is accepted but ignored.
 ## Request limits
 
 ENTSOG publishes no numeric limit. Its
-[terms of use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
-(clause 4.7, read 19 December 2026) do not permit automatic extraction or
-other use that slows the platform down (whether they bar all automatic
-extraction is unclear; see [Data and terms](#data-and-terms)) and let ENTSOG
-block users who download 7.5 times more than the average user. This client
+[terms of use](https://www.entsog.eu/sites/default/files/2026-11/LAG0689-26_ENTSOG%20TP%20Privacy%20%20TC%20of%20Use_final.pdf)
+(LAG0689-26, Rev. 3, 10 November 2026; read 19 December 2026) allow automated
+download through the platform's API, under limits ENTSOG may set in its API
+User Manual (art. 5.7). They do not permit automatic extraction or other use
+that slows the platform down, and let ENTSOG block users who download 7.5
+times more than the average user of the same category (art. 5.6). This client
 keeps to one request per second (`RATE_LIMIT` in `pyentsog`).
 
 Every network request waits its turn: each month chunk (`chunk_months`), each
@@ -419,31 +420,35 @@ The MIT License covers this code only, not the data.
 Data: European Network of Transmission System Operators for Gas (ENTSOG),
 [Transparency Platform](https://transparency.entsog.eu/); the operators
 publish their own data there. Use is governed by the
-[ENTSOG TP Terms and Conditions of Use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
-(TRA0285-16, 8 February 2016; read 19 December 2026):
+[ENTSOG TP Privacy & Terms and Conditions of Use](https://www.entsog.eu/sites/default/files/2026-11/LAG0689-26_ENTSOG%20TP%20Privacy%20%20TC%20of%20Use_final.pdf)
+(LAG0689-26, Rev. 3, 10 November 2026; read 19 December 2026), linked from
+ENTSOG's [privacy policy and terms of use](https://www.entsog.eu/privacy-policy-and-terms-use)
+page:
 
 - All rights in the content belong to ENTSOG, its members or the credited
-  provider; rights are reserved unless the terms say otherwise (art. 3.1).
-- You may download, store and use the content, keeping any copyright and
-  proprietary notices (art. 4.1). The terms grant no right to redistribute
-  it: do not commit or share downloaded extracts without ENTSOG's permission
-  (info@entsog.eu).
-- Cite the source, the section and the download date (art. 4.2):
-  "ENTSOG TP [title of the section] [DD-MM-YYYY] https://transparency.entsog.eu/".
+  provider; rights are reserved unless the terms say otherwise (art. 3).
+- Use of the platform and its data must comply with the TP User Manual and
+  the API User Manual (art. 4).
+- You may download, store and use the content in good faith, keeping any
+  copyright and proprietary notices (art. 5.1). The terms grant no right to
+  redistribute it: do not commit or share downloaded extracts without
+  ENTSOG's permission (info@entsog.eu or transparency@entsog.eu, art. 5.4).
+- Cite the source and the download date (art. 5.2):
+  "ENTSOG TP [DD-MM-YYYY] https://transparency.entsog.eu/". Do not use the
+  ENTSOG or ENTSOG TP name in a way that suggests sponsorship or endorsement.
 - ENTSOG may ask you, regularly and at least once a year, for statistics on
-  the circulation of the information or data you use (art. 4.3).
-- Article 4.7 says ENTSOG "does not permit automatic extraction of data or
-  other usage that reduces the performance" of the platform. It can be read
-  two ways: narrowly, automatic extraction is barred only when it slows the
-  platform down; or broadly, all automatic extraction is barred, and the
-  performance condition applies only to "other usage". The terms do not
-  mention the platform's API (`/api/v1`), which this package calls; that
-  ENTSOG offers an API supports the narrow reading, but the terms do not
-  settle it. Ask ENTSOG (info@entsog.eu) if you need certainty. Either way,
-  ENTSOG may block, without notice, anyone whose extraction slows the
-  platform or who downloads 7.5 times more than the average user of the same
-  category, and may claim damages (art. 4.7). See
+  the circulation of the information or data you use (art. 5.3).
+- Automated download through the platform's API, which this package calls
+  (`/api/v1`), is allowed if the terms are respected, under limits ENTSOG may
+  set in the API User Manual (art. 5.7). Automatic extraction or other use
+  that slows the platform down is not permitted: ENTSOG may block, without
+  notice, its author or anyone who downloads 7.5 times more than the average
+  user of the same category, and may claim damages (art. 5.6). See
   [Request limits](#request-limits).
+- ENTSOG disclaims liability for data you alter, summarise or process
+  (art. 5.5) and for the data's accuracy (art. 7).
+- ENTSOG may change the terms at any time without notice; changes bind you
+  once posted (art. 11). Belgian law applies (art. 12).
 
 The files in `tests/fixtures/` are synthetic: made-up codes, names and values
 in the API's shape (see `tests/fixtures/NOTICE.md`).

@@ -145,16 +145,17 @@ _DIST = "pyentsog-client"
 #: Root of the ENTSOG Transparency Platform API.
 BASE_URL = "https://transparency.entsog.eu/api/v1"
 
-#: The request limit this client enforces. ENTSOG publishes no number: clause
-#: 4.7 of its terms of use bars automatic extraction that reduces the
-#: platform's performance and lets it block users who download 7.5 times more
-#: than the average user, so the client keeps to one request per second.
+#: The request limit this client enforces. ENTSOG publishes no number: its
+#: terms of use allow API download under limits set in the API User Manual
+#: (art. 5.7), bar extraction that reduces the platform's performance and let
+#: it block users who download 7.5 times more than the average user (art.
+#: 5.6), so the client keeps to one request per second.
 RATE_LIMIT = RateLimit(
     requests_per_second=1.0,
     source=(
-        "no published limit; client default. ENTSOG terms of use, clause 4.7: "
-        "https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf "
-        "(read 2026-12-05)"
+        "no published limit; client default. ENTSOG TP terms of use "
+        "(LAG0689-26 Rev. 3), art. 5.6-5.7: "
+        "https://www.entsog.eu/privacy-policy-and-terms-use (read 2026-12-19)"
     ),
 )
 

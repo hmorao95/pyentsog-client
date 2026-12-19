@@ -15,23 +15,25 @@ The first release on PyPI (`pip install pyentsog-client`).
 
 - README section "Data and terms": the MIT License covers the code only; the
   ENTSOG TP Terms and Conditions of Use allow downloading, storing and using
-  the data with a dated citation (art. 4.2), not redistributing it.
+  the data with a dated citation (art. 5.1-5.2), not redistributing it.
 - `tests/fixtures/NOTICE.md`, which states that the fixtures are synthetic.
 
 - `RATE_LIMIT`: the request limit the client enforces, one request per second.
-  ENTSOG publishes no number; its terms of use (clause 4.7) forbid extraction
-  that slows the platform. The README has a new "Request limits" section.
+  ENTSOG publishes no number; its terms of use allow API download under the
+  API User Manual's limits (art. 5.7) and forbid extraction that slows the
+  platform (art. 5.6). The README has a new "Request limits" section.
 
 ### Changed
 
 - The repository, the distribution and the console script are renamed from
   `entsog-api` to `pyentsog-client`, as in the other wrappers; the import name
   `pyentsog` is unchanged. The User-Agent names `pyentsog-client`.
-- "Data and terms" adds art. 4.3 of ENTSOG's terms (ENTSOG may ask for
-  statistics on the data's circulation) and the two readings of art. 4.7:
-  automatic extraction barred only when it slows the platform, or barred
-  altogether. The terms do not mention the API this package calls.
-  "Request limits" points there.
+- "Data and terms" and "Request limits" follow ENTSOG's current terms of use
+  (LAG0689-26, Rev. 3, 10 November 2026), which replace the 2016 terms
+  (TRA0285-16). They expressly allow automated download through the API
+  (art. 5.7), and add the duty to follow the TP and API User Manuals
+  (art. 4), the statistics request (art. 5.3) and the revision clause
+  (art. 11). `RATE_LIMIT.source` cites them.
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method" or
   "This function".

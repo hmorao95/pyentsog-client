@@ -550,7 +550,7 @@ def test_rate_limit_default_and_ceiling() -> None:
     """This function checks that the default rate is the limit, slower is allowed and faster raises."""
     assert RATE_LIMIT.interval == pytest.approx(1.0)
     assert "no published limit" in RATE_LIMIT.source
-    assert "Terms_and_Conditions_of_Use.pdf" in RATE_LIMIT.source
+    assert "LAG0689-26" in RATE_LIMIT.source
     assert EntsogClient()._throttle.interval == pytest.approx(1.0)
     for off in (None, 0):
         client = EntsogClient(requests_per_second=off)
