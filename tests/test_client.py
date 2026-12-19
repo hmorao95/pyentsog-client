@@ -300,7 +300,7 @@ def test_polars_missing_gives_hint(
 ) -> None:
     """This function checks that without polars, as_polars explains how to install it."""
     monkeypatch.setitem(sys.modules, "polars", None)
-    with pytest.raises(ImportError, match=r"entsog-api\[polars\]"):
+    with pytest.raises(ImportError, match=r"pyentsog-client\[polars\]"):
         client.physical_flows("2024-01-01", "2024-01-01", ES_EXIT, as_polars=True)
 
 
@@ -444,8 +444,8 @@ def test_default_session_and_repr(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(client.session, "get", get)
     client._request("operators")
     agent = sent[0]["headers"]["User-Agent"]
-    assert "entsog-api/" in agent
-    assert agent.endswith("+https://github.com/hmorao95/entsog-api)")
+    assert "pyentsog-client/" in agent
+    assert agent.endswith("+https://github.com/hmorao95/pyentsog-client)")
     assert sent[0]["timeout"] == pytest.approx(90.0)
     assert repr(client) == "EntsogClient(chunk_months=1)"
     assert repr(EntsogClient(chunk_months=3)) == "EntsogClient(chunk_months=3)"
@@ -468,7 +468,7 @@ def test_stock_user_agent_is_replaced() -> None:
     session.headers["User-Agent"] = "python-requests/2.32.0"
     client = session_client(session)
     client._request("operators")
-    assert "entsog-api/" in session.calls[0]["headers"]["User-Agent"]
+    assert "pyentsog-client/" in session.calls[0]["headers"]["User-Agent"]
 
 
 def test_close_keeps_a_callers_session(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -550,7 +550,7 @@ def test_rate_limit_default_and_ceiling() -> None:
     """This function checks that the default rate is the limit, slower is allowed and faster raises."""
     assert RATE_LIMIT.interval == pytest.approx(1.0)
     assert "no published limit" in RATE_LIMIT.source
-    assert "Terms_and_Conditions_of_Use.pdf" in RATE_LIMIT.source
+    assert "LAG0689-26" in RATE_LIMIT.source
     assert EntsogClient()._throttle.interval == pytest.approx(1.0)
     for off in (None, 0):
         client = EntsogClient(requests_per_second=off)

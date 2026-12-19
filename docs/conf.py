@@ -1,15 +1,15 @@
-"""This module configures Sphinx for the entsog-api documentation site."""
+"""This module configures Sphinx for the pyentsog-client documentation site."""
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
 from importlib import metadata  # For reading the installed package version
 
-project = "entsog-api"
+project = "pyentsog-client"
 author = "Hugo Morão"
 copyright = "2026, Hugo Morão"  # noqa: A001 - Sphinx requires this global name
 
 try:
-    release = metadata.version("entsog-api")
+    release = metadata.version("pyentsog-client")
 except metadata.PackageNotFoundError:  # pragma: no cover - not installed
     release = "0.0.0"
 version = release
@@ -38,8 +38,8 @@ intersphinx_mapping = {
 }
 
 html_theme = "pydata_sphinx_theme"
-html_title = "entsog-api"
+html_title = "pyentsog-client"
 html_theme_options = {
-    "github_url": "https://github.com/hmorao95/entsog-api",
+    "github_url": "https://github.com/hmorao95/pyentsog-client",
     "navigation_with_keys": True,
 }

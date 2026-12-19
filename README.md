@@ -1,7 +1,8 @@
-# entsog-api
+# pyentsog-client
 
-[![CI](https://github.com/hmorao95/entsog-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/entsog-api/actions/workflows/ci.yml)
-[![Docs](https://github.com/hmorao95/entsog-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/entsog-api/actions/workflows/docs.yml)
+[![CI](https://github.com/hmorao95/pyentsog-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyentsog-client/actions/workflows/ci.yml)
+[![Docs](https://github.com/hmorao95/pyentsog-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/pyentsog-client/actions/workflows/docs.yml)
+[![PyPI](https://img.shields.io/pypi/v/pyentsog-client.svg)](https://pypi.org/project/pyentsog-client/)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -45,27 +46,29 @@ No API key is needed.
 
 ## Quickstart
 
-You need [git](https://git-scm.com/downloads) and
-[uv](https://docs.astral.sh/uv/) installed.
-
 ```bash
-git clone https://github.com/hmorao95/entsog-api.git
-cd entsog-api
-uv sync
+pip install pyentsog-client      # or: uv add pyentsog-client
 
 # The cross-border points from Spain to France, with their point-direction keys
-uv run entsog-api interconnections --from-zone ES --to-zone FR
+pyentsog-client interconnections --from-zone ES --to-zone FR
 
 # Daily physical flows Spain -> France at VIP Pirineos in 2024, saved to outputs/
-uv run entsog-api physical-flows --start 2024 --end 2024 --point-directions ES-TSO-0006ITP-00304exit --tidy --out pirineos.csv
+pyentsog-client physical-flows --start 2024 --end 2024 --point-directions ES-TSO-0006ITP-00304exit --tidy --out pirineos.csv
 ```
 
-A bare output filename is written into the repo's `outputs/` folder (its
-contents are gitignored). Pass a path with a directory to write elsewhere.
+A bare output filename is written into an `outputs/` folder under the current
+directory (in a clone its contents are gitignored). Pass a path with a
+directory to write elsewhere. The import name is `pyentsog`; its shared
+plumbing, [wrapkit](https://github.com/hmorao95/wrapkit), comes from PyPI.
 
-The package is not on PyPI, so install it from a clone (as above) or from
-GitHub. Its shared plumbing, [wrapkit](https://github.com/hmorao95/wrapkit),
-comes from PyPI. The import name is `pyentsog`.
+To work on a clone, you need [git](https://git-scm.com/downloads) and
+[uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/hmorao95/pyentsog-client.git
+cd pyentsog-client
+uv sync
+```
 
 ## Usage from Python
 
@@ -199,11 +202,13 @@ converts reliably, and `UTC` is accepted but ignored.
 ## Request limits
 
 ENTSOG publishes no numeric limit. Its
-[terms of use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
-(clause 4.7, read 5 December 2026) forbid automatic extraction that slows the
-platform down and let ENTSOG block users who download 7.5 times more than the
-average user. This client keeps to one request per second (`RATE_LIMIT` in
-`pyentsog`).
+[terms of use](https://www.entsog.eu/sites/default/files/2026-11/LAG0689-26_ENTSOG%20TP%20Privacy%20%20TC%20of%20Use_final.pdf)
+(LAG0689-26, Rev. 3, 10 November 2026; read 19 December 2026) allow automated
+download through the platform's API, under limits ENTSOG may set in its API
+User Manual (art. 5.7). They do not permit automatic extraction or other use
+that slows the platform down, and let ENTSOG block users who download 7.5
+times more than the average user of the same category (art. 5.6). This client
+keeps to one request per second (`RATE_LIMIT` in `pyentsog`).
 
 Every network request waits its turn: each month chunk (`chunk_months`), each
 5,000-row page and each retry. All clients in one
@@ -242,7 +247,7 @@ data).
 
 ### Polars
 
-With the extra installed (`entsog-api[polars]`), `as_polars=True` on the
+With the extra installed (`pip install "pyentsog-client[polars]"`), `as_polars=True` on the
 point- and zone-data methods returns a `polars.DataFrame`, with or without
 `tidy`.
 
@@ -271,24 +276,24 @@ delta = client.new_observations(
 
 ## Command line
 
-Every method of the CLI is a subcommand; run `uv run entsog-api --help`.
+Every method of the CLI is a subcommand; run `uv run pyentsog-client --help`.
 
 ```bash
-uv run entsog-api indicators
-uv run entsog-api balancing-zones
-uv run entsog-api operators --country ES
-uv run entsog-api connection-points --out points.csv
-uv run entsog-api interconnections --from-zone ES --to-zone FR
-uv run entsog-api point-directions --point ITP-00304 --has-data
+uv run pyentsog-client indicators
+uv run pyentsog-client balancing-zones
+uv run pyentsog-client operators --country ES
+uv run pyentsog-client connection-points --out points.csv
+uv run pyentsog-client interconnections --from-zone ES --to-zone FR
+uv run pyentsog-client point-directions --point ITP-00304 --has-data
 
-uv run entsog-api physical-flows --start 2024-01 --point-directions "ES-TSO-0006ITP-00304exit,FR-TSO-0002ITP-00304exit"
-uv run entsog-api physical-flows --start 2024-01-15 --end 2024-01-15 --points ITP-00304 --period-type hour --tidy
-uv run entsog-api capacities --start 2024 --point-directions FR-TSO-0002ITP-00304entry --out caps.parquet
-uv run entsog-api operational-data "Nomination;Renomination" 2024-06 --operators ES-TSO-0006 --out noms.xlsx
-uv run entsog-api aggregated-data --start 2024 --zones ES --direction exit --tidy
+uv run pyentsog-client physical-flows --start 2024-01 --point-directions "ES-TSO-0006ITP-00304exit,FR-TSO-0002ITP-00304exit"
+uv run pyentsog-client physical-flows --start 2024-01-15 --end 2024-01-15 --points ITP-00304 --period-type hour --tidy
+uv run pyentsog-client capacities --start 2024 --point-directions FR-TSO-0002ITP-00304entry --out caps.parquet
+uv run pyentsog-client operational-data "Nomination;Renomination" 2024-06 --operators ES-TSO-0006 --out noms.xlsx
+uv run pyentsog-client aggregated-data --start 2024 --zones ES --direction exit --tidy
 
-uv run entsog-api query interruptions --params "from=2024-01-01&to=2024-01-31&operatorKey=ES-TSO-0006"
-uv run entsog-api update-csv pirineos.csv operational --indicators "Physical Flow" --point-directions ES-TSO-0006ITP-00304exit --start 2015
+uv run pyentsog-client query interruptions --params "from=2024-01-01&to=2024-01-31&operatorKey=ES-TSO-0006"
+uv run pyentsog-client update-csv pirineos.csv operational --indicators "Physical Flow" --point-directions ES-TSO-0006ITP-00304exit --start 2015
 ```
 
 Arguments that take several values separate them with `;` or `,`. Printed
@@ -314,10 +319,10 @@ On the command line, two flags work with any command (before or after it):
 
 ```bash
 # Colored log lines on stderr; stdout keeps only the command's output
-uv run entsog-api physical-flows --start 2024 --points ITP-00304 --log-level info
+uv run pyentsog-client physical-flows --start 2024 --points ITP-00304 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run entsog-api update-csv spain.csv aggregated --zones ES --start 2020 --log-file entsog.log
+uv run pyentsog-client update-csv spain.csv aggregated --zones ES --start 2020 --log-file entsog.log
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
@@ -400,8 +405,8 @@ The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 
 If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *entsog-api* (v0.2.0) [Software].
-> https://github.com/hmorao95/entsog-api
+> Morão, H. (2026). *pyentsog-client* (v0.2.0) [Software].
+> https://github.com/hmorao95/pyentsog-client
 
 Please also credit the data source in the form ENTSOG's terms require (see
 [Data and terms](#data-and-terms)): "ENTSOG TP [section] [DD-MM-YYYY]
@@ -415,20 +420,35 @@ The MIT License covers this code only, not the data.
 Data: European Network of Transmission System Operators for Gas (ENTSOG),
 [Transparency Platform](https://transparency.entsog.eu/); the operators
 publish their own data there. Use is governed by the
-[ENTSOG TP Terms and Conditions of Use](https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf)
-(TRA0285-16, 8 February 2016; read 5 December 2026):
+[ENTSOG TP Privacy & Terms and Conditions of Use](https://www.entsog.eu/sites/default/files/2026-11/LAG0689-26_ENTSOG%20TP%20Privacy%20%20TC%20of%20Use_final.pdf)
+(LAG0689-26, Rev. 3, 10 November 2026; read 19 December 2026), linked from
+ENTSOG's [privacy policy and terms of use](https://www.entsog.eu/privacy-policy-and-terms-use)
+page:
 
 - All rights in the content belong to ENTSOG, its members or the credited
-  provider; rights are reserved unless the terms say otherwise (art. 3.1).
-- You may download, store and use the content, keeping any copyright and
-  proprietary notices (art. 4.1). The terms grant no right to redistribute
-  it: do not commit or share downloaded extracts without ENTSOG's permission
-  (info@entsog.eu).
-- Cite the source, the section and the download date (art. 4.2):
-  "ENTSOG TP [title of the section] [DD-MM-YYYY] https://transparency.entsog.eu/".
-- No automatic extraction or other use that reduces the platform's
-  performance; ENTSOG may block users who download 7.5 times more than the
-  average user (art. 4.7). See [Request limits](#request-limits).
+  provider; rights are reserved unless the terms say otherwise (art. 3).
+- Use of the platform and its data must comply with the TP User Manual and
+  the API User Manual (art. 4).
+- You may download, store and use the content in good faith, keeping any
+  copyright and proprietary notices (art. 5.1). The terms grant no right to
+  redistribute it: do not commit or share downloaded extracts without
+  ENTSOG's permission (info@entsog.eu or transparency@entsog.eu, art. 5.4).
+- Cite the source and the download date (art. 5.2):
+  "ENTSOG TP [DD-MM-YYYY] https://transparency.entsog.eu/". Do not use the
+  ENTSOG or ENTSOG TP name in a way that suggests sponsorship or endorsement.
+- ENTSOG may ask you, regularly and at least once a year, for statistics on
+  the circulation of the information or data you use (art. 5.3).
+- Automated download through the platform's API, which this package calls
+  (`/api/v1`), is allowed if the terms are respected, under limits ENTSOG may
+  set in the API User Manual (art. 5.7). Automatic extraction or other use
+  that slows the platform down is not permitted: ENTSOG may block, without
+  notice, its author or anyone who downloads 7.5 times more than the average
+  user of the same category, and may claim damages (art. 5.6). See
+  [Request limits](#request-limits).
+- ENTSOG disclaims liability for data you alter, summarise or process
+  (art. 5.5) and for the data's accuracy (art. 7).
+- ENTSOG may change the terms at any time without notice; changes bind you
+  once posted (art. 11). Belgian law applies (art. 12).
 
 The files in `tests/fixtures/` are synthetic: made-up codes, names and values
 in the API's shape (see `tests/fixtures/NOTICE.md`).

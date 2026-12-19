@@ -7,19 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+The first release on PyPI (`pip install pyentsog-client`).
+
 ### Added
 
 - README section "Data and terms": the MIT License covers the code only; the
   ENTSOG TP Terms and Conditions of Use allow downloading, storing and using
-  the data with a dated citation (art. 4.2), not redistributing it.
+  the data with a dated citation (art. 5.1-5.2), not redistributing it.
 - `tests/fixtures/NOTICE.md`, which states that the fixtures are synthetic.
 
 - `RATE_LIMIT`: the request limit the client enforces, one request per second.
-  ENTSOG publishes no number; its terms of use (clause 4.7) forbid extraction
-  that slows the platform. The README has a new "Request limits" section.
+  ENTSOG publishes no number; its terms of use allow API download under the
+  API User Manual's limits (art. 5.7) and forbid extraction that slows the
+  platform (art. 5.6). The README has a new "Request limits" section.
 
 ### Changed
 
+- The repository, the distribution and the console script are renamed from
+  `entsog-api` to `pyentsog-client`, as in the other wrappers; the import name
+  `pyentsog` is unchanged. The User-Agent names `pyentsog-client`.
+- "Data and terms" and "Request limits" follow ENTSOG's current terms of use
+  (LAG0689-26, Rev. 3, 10 November 2026), which replace the 2016 terms
+  (TRA0285-16). They expressly allow automated download through the API
+  (art. 5.7), and add the duty to follow the TP and API User Manuals
+  (art. 4), the statistics request (art. 5.3) and the revision clause
+  (art. 11). `RATE_LIMIT.source` cites them.
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method" or
   "This function".
@@ -213,8 +227,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/entsog-api/compare/v0.1.3...HEAD
-[0.1.3]: https://github.com/hmorao95/entsog-api/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/hmorao95/entsog-api/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/hmorao95/entsog-api/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/hmorao95/entsog-api/releases/tag/v0.1.0
+[Unreleased]: https://github.com/hmorao95/pyentsog-client/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.3...v0.2.0
+[0.1.3]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/hmorao95/pyentsog-client/releases/tag/v0.1.0

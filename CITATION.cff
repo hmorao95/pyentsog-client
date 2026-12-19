@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using these metadata."
-title: "entsog-api"
+title: "pyentsog-client"
 abstract: >-
   A small Python wrapper for the ENTSOG Transparency Platform API that fetches European gas transmission data (physical flows, nominations, allocations, capacities and gas quality by interconnection point, flows by balancing zone, and the reference lists of operators, points, zones and interconnections) into typed, optionally tidy pandas or polars DataFrames, with incremental CSV updates and a command-line interface.
 type: software
@@ -9,10 +9,10 @@ authors:
     given-names: "Hugo"
     email: "132693995+hmorao95@users.noreply.github.com"
 version: "0.2.0"
-date-released: "2026-11-18"
+date-released: "2026-12-19"
 license: MIT
-repository-code: "https://github.com/hmorao95/entsog-api"
-url: "https://github.com/hmorao95/entsog-api"
+repository-code: "https://github.com/hmorao95/pyentsog-client"
+url: "https://github.com/hmorao95/pyentsog-client"
 keywords:
   - entsog
   - natural gas

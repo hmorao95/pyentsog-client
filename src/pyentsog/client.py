@@ -54,9 +54,9 @@ Example:
     >>> client.aggregated_data("2024", zones="ES", tidy=True)
 
 Command line:
-    entsog-api interconnections --from-zone ES --to-zone FR
-    entsog-api physical-flows --start 2024-01 --point-directions ES-TSO-0006ITP-00304exit
-    entsog-api update-csv flows.csv operational --indicators "Physical Flow" --start 2020
+    pyentsog-client interconnections --from-zone ES --to-zone FR
+    pyentsog-client physical-flows --start 2024-01 --point-directions ES-TSO-0006ITP-00304exit
+    pyentsog-client update-csv flows.csv operational --indicators "Physical Flow" --start 2020
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -140,21 +140,22 @@ if TYPE_CHECKING:
 _PACKAGE = "pyentsog"
 
 # Distribution name, for the polars install hint.
-_DIST = "entsog-api"
+_DIST = "pyentsog-client"
 
 #: Root of the ENTSOG Transparency Platform API.
 BASE_URL = "https://transparency.entsog.eu/api/v1"
 
-#: The request limit this client enforces. ENTSOG publishes no number: clause
-#: 4.7 of its terms of use bars automatic extraction that reduces the
-#: platform's performance and lets it block users who download 7.5 times more
-#: than the average user, so the client keeps to one request per second.
+#: The request limit this client enforces. ENTSOG publishes no number: its
+#: terms of use allow API download under limits set in the API User Manual
+#: (art. 5.7), bar extraction that reduces the platform's performance and let
+#: it block users who download 7.5 times more than the average user (art.
+#: 5.6), so the client keeps to one request per second.
 RATE_LIMIT = RateLimit(
     requests_per_second=1.0,
     source=(
-        "no published limit; client default. ENTSOG terms of use, clause 4.7: "
-        "https://transparency.entsog.eu/pdf/Terms_and_Conditions_of_Use.pdf "
-        "(read 2026-12-05)"
+        "no published limit; client default. ENTSOG TP terms of use "
+        "(LAG0689-26 Rev. 3), art. 5.6-5.7: "
+        "https://www.entsog.eu/privacy-policy-and-terms-use (read 2026-12-19)"
     ),
 )
 
@@ -267,7 +268,7 @@ class EntsogClient(BaseClient):
     """
 
     distribution = _DIST
-    project_url = "https://github.com/hmorao95/entsog-api"
+    project_url = "https://github.com/hmorao95/pyentsog-client"
     default_base_url = BASE_URL
     default_timeout = 90.0
     rate_limit = RATE_LIMIT

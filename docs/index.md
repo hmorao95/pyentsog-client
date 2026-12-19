@@ -1,4 +1,4 @@
-# entsog-api
+# pyentsog-client
 
 A small, typed Python wrapper for the ENTSOG Transparency Platform: European
 gas flows, nominations, allocations and capacities by interconnection point

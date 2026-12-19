@@ -207,7 +207,7 @@ def test_main_turns_errors_into_exit_code(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["entsog-api", "aggregated-data", "--start", "2024", "--zones", "XX"],
+        ["pyentsog-client", "aggregated-data", "--start", "2024", "--zones", "XX"],
     )
     with pytest.raises(SystemExit) as excinfo:
         entsog_cli.main()
