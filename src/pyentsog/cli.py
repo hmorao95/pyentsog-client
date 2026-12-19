@@ -3,7 +3,7 @@ This module provides the command-line interface of :mod:`pyentsog`, built with p
 
 :class:`_Cli` maps each subcommand onto an :class:`~pyentsog.EntsogClient`
 method; :func:`main` runs it with one-line error messages, and :func:`cli` is
-the target of the ``entsog-api`` console script and of ``python -m pyentsog``.
+the target of the ``pyentsog-client`` console script and of ``python -m pyentsog``.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -598,7 +598,7 @@ def main() -> None:
     """
     run(
         _Cli,
-        name="entsog-api",
+        name="pyentsog-client",
         logger=_log,
         expected=(ValueError, RuntimeError, requests.RequestException),
         bool_flags=_BOOL_FLAGS,
@@ -624,7 +624,7 @@ def _utf8_pipes() -> None:
 
 def cli() -> None:
     """
-    This function runs the ``entsog-api`` console script (and ``python -m pyentsog``).
+    This function runs the ``pyentsog-client`` console script (and ``python -m pyentsog``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``; this returns ``None``, so a successful command exits 0

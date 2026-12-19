@@ -5,7 +5,7 @@ may find it useful too.
 
 ## What this is
 
-`entsog-api` is a small, typed Python wrapper for the ENTSOG Transparency
+`pyentsog-client` is a small, typed Python wrapper for the ENTSOG Transparency
 Platform API (`transparency.entsog.eu/api/v1`, keyless JSON): European gas
 transmission data by point and operator (physical flows, nominations,
 allocations, capacities, interruptions, gas quality), daily flows by balancing
@@ -71,7 +71,7 @@ caller's session keeps its own User-Agent) and overrides two documented hooks:
 
 ```bash
 uv sync
-uv run entsog-api --help
+uv run pyentsog-client --help
 ```
 
 No API key is needed.

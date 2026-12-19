@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+The first release on PyPI (`pip install pyentsog-client`).
+
 ### Added
 
 - README section "Data and terms": the MIT License covers the code only; the
@@ -20,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The repository, the distribution and the console script are renamed from
+  `entsog-api` to `pyentsog-client`, as in the other wrappers; the import name
+  `pyentsog` is unchanged. The User-Agent names `pyentsog-client`.
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method" or
   "This function".
@@ -213,8 +220,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/entsog-api/compare/v0.1.3...HEAD
-[0.1.3]: https://github.com/hmorao95/entsog-api/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/hmorao95/entsog-api/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/hmorao95/entsog-api/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/hmorao95/entsog-api/releases/tag/v0.1.0
+[Unreleased]: https://github.com/hmorao95/pyentsog-client/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.3...v0.2.0
+[0.1.3]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/hmorao95/pyentsog-client/releases/tag/v0.1.0

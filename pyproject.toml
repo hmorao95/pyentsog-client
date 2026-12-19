@@ -1,5 +1,5 @@
 [project]
-name = "entsog-api"
+name = "pyentsog-client"
 version = "0.2.0"
 description = "Python wrapper for the ENTSOG Transparency Platform: European gas flows, nominations, allocations, capacities, interconnection points and balancing zones."
 readme = "README.md"
@@ -21,14 +21,14 @@ dependencies = [
 polars = ["polars>=1.0"]
 
 [project.urls]
-Homepage = "https://github.com/hmorao95/entsog-api"
-Repository = "https://github.com/hmorao95/entsog-api"
+Homepage = "https://github.com/hmorao95/pyentsog-client"
+Repository = "https://github.com/hmorao95/pyentsog-client"
 "Data source" = "https://transparency.entsog.eu/"
 
 [project.scripts]
 # cli(), not main() directly: the console-script wrapper passes the entry
 # point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
-entsog-api = "pyentsog.cli:cli"
+pyentsog-client = "pyentsog.cli:cli"
 
 [dependency-groups]
 dev = [
