@@ -80,7 +80,7 @@ from wrapkit.http import RateLimit, RetryPolicy  # For the rate limit and retry 
 from wrapkit.incremental import (
     read_existing,  # For reading the stored extract
     select_new,  # For picking new and revised rows
-    upsert,  # For merging fresh rows into the CSV
+    update_frame,  # For updating the stored CSV in one call
 )
 from wrapkit.io import write_frame  # For writing datasets to files
 from wrapkit.log import package_logger  # For the package's logger
@@ -1344,7 +1344,10 @@ class EntsogClient(BaseClient):
         ``lookback_days`` before the last stored date (operators revise
         provisional data for weeks), then upsert on ``date`` and the dataset's
         keys: new rows are appended and changed values overwrite stale ones;
-        stored history is kept.
+        stored history is kept. The update is wrapkit's ``update_frame``, so
+        the file has the same bytes on every run, and a stored file with other
+        columns (another dataset) raises
+        ``wrapkit.incremental.SchemaChangeError``.
 
         Args:
             path (str | Path): CSV to create or update in place.
@@ -1375,22 +1378,27 @@ class EntsogClient(BaseClient):
             msg = f"{path} does not exist yet: give a start date for the first run."
             raise ValueError(msg)
         fresh = self._fetch(spec.key, options)
-        prior = read_existing(path, fresh, ["value"])
-        if prior.empty:
-            write_frame(fresh, path, "csv")
-            _log.info("Created %s with %d rows", path, len(fresh))
-            return fresh
-        delta = select_new(fresh, prior, keys, ["value", "unit"])
-        if delta.empty:
-            _log.info("%s is already up to date", path)
-            return delta
-        # The tidy shape sorts by its dimensions first, then by date.
-        combined = upsert(prior, fresh, keys, [*spec.dims, "date"])
-        write_frame(combined, path, "csv")
-        _log.info(
-            "Upserted %d new/revised rows into %s (%d rows total)",
-            len(delta),
+        # wrapkit's update_frame reads the stored rows, picks the new and
+        # revised ones (``value`` or ``unit`` changed), upserts them and writes
+        # the file with the same bytes on every run. The tidy shape sorts by
+        # its dimensions first, then by date.
+        result = update_frame(
             path,
-            len(combined),
+            fresh,
+            keys,
+            [*spec.dims, "date"],
+            value_cols=["value", "unit"],
+            number_cols=["value"],
         )
-        return delta
+        if result.created:
+            _log.info("Created %s with %d rows", path, result.rows)
+        elif not result.written:
+            _log.info("%s is already up to date", path)
+        else:
+            _log.info(
+                "Upserted %d new/revised rows into %s (%d rows total)",
+                len(result.changes),
+                path,
+                result.rows,
+            )
+        return result.changes

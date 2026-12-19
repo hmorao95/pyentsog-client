@@ -263,7 +263,9 @@ runs re-fetch from `lookback_days` (90 by default) before the last stored date,
 since operators revise provisional values, upsert on `date` and the keys
 (indicator, point, operator and direction; for zone data, zone, operator,
 direction and adjacent system), and leave the file untouched when nothing
-changed. It returns only the new/revised rows.
+changed. It returns only the new/revised rows. The update is wrapkit's
+`update_frame`: keep the dataset and options the same on every run, since a
+file with other columns raises `wrapkit.incremental.SchemaChangeError`.
 `new_observations(existing, dataset, ...)` returns that delta for a DataFrame
 or CSV path without writing anything.
 
