@@ -98,9 +98,15 @@ from pyentsog.frames import (
     _to_tidy,  # For the tidy shape
 )
 from pyentsog.incremental import (
+    _BATCH,  # For splitting many late series
     _asked,  # For the filter values an update names
     _held,  # For the filter values an extract holds
+    _late_filters,  # For asking for late series alone
+    _late_series,  # For stored series that end before the look-back window
+    _quiet,  # For late series without newer rows
+    _some,  # For naming a few series in the log
     _split_added,  # For telling added filter values from stored ones
+    _split_ended,  # For leaving out series that ended long ago
     _stored_rows,  # For the rows of the file to update
     _warn_new_series,  # For warning about series without their history
 )
@@ -1337,6 +1343,76 @@ class EntsogClient(BaseClient):
         )
         return new
 
+    def _fetch_late(
+        self,
+        spec: Dataset,
+        stored: pd.DataFrame,
+        recent: pd.DataFrame,
+        options: dict[str, Any],
+        start: pd.Timestamp,
+    ) -> list[pd.DataFrame]:
+        """
+        This method re-reads the stored series that end before the look-back window.
+
+        They are asked for together (``_BATCH`` at a time, those that end last
+        first), from the earliest of their last dates, so no hole is left
+        between their last stored rows and the window. One that ended more
+        than a year before the window is left alone unless the window has rows
+        of it.
+
+        Args:
+            spec (Dataset): The dataset.
+            stored (pd.DataFrame): The rows of the file, read as text.
+            recent (pd.DataFrame): The rows fetched for the window.
+            options (dict[str, Any]): Arguments of the dataset's method,
+                without ``start`` and without values the file does not hold.
+            start (pd.Timestamp): The first day of the window.
+
+        Returns:
+            list[pd.DataFrame]: The tidy rows; no frame when no series is late.
+        """
+        asked = _asked(options, _held(stored, spec))
+        late, ended = _split_ended(
+            _late_series(stored, spec, asked, start), recent, spec.keys, start
+        )
+        if ended:
+            _log.info(
+                "%s: %d series ended more than a year before %s and are not asked "
+                "for (%s). A start before their last date asks for them",
+                spec.key,
+                len(ended),
+                start.date(),
+                _some(ended),
+            )
+        frames: list[pd.DataFrame] = []
+        for number in range(0, len(late), _BATCH):
+            batch = late.iloc[number : number + _BATCH]
+            first = batch["date"].min()
+            if options.get("period_type") == "hour":
+                # The hours after midnight belong to the gas day before.
+                first -= pd.Timedelta(days=1)
+            since = str(first.date())
+            _log.info(
+                "%s: %d series end before %s: fetching them from %s on",
+                spec.key,
+                len(batch),
+                start.date(),
+                since,
+            )
+            narrowed = _late_filters(batch, spec, asked)
+            found = self._fetch(spec.key, {**options, **narrowed, "start": since})
+            if quiet := _quiet(batch, found, spec.keys):
+                _log.info(
+                    "%s: no newer rows for %d series (%s) from %s on. Updates "
+                    "ask for them again until they are a year late",
+                    spec.key,
+                    len(quiet),
+                    _some(quiet),
+                    since,
+                )
+            frames.append(found)
+        return frames
+
     def _fetch_update(
         self,
         path: Path,
@@ -1350,7 +1426,9 @@ class EntsogClient(BaseClient):
 
         Filter values the file does not hold are fetched from its first stored
         date, one request range per filter that has any; the rest of the
-        selection from ``lookback_days`` before the last stored date.
+        selection from ``lookback_days`` before the last stored date, and the
+        series that end before that day from their own last date (see
+        :meth:`_fetch_late`).
 
         Args:
             path (Path): The stored CSV.
@@ -1400,6 +1478,7 @@ class EntsogClient(BaseClient):
                 path, stored, recent, spec.keys, first=first, start=start, last=last
             )
             frames.append(recent)
+            frames += self._fetch_late(spec, stored, recent, {**options, **rest}, start)
         filled = [frame for frame in frames if not frame.empty]
         return pd.concat(filled, ignore_index=True) if filled else frames[0]
 
@@ -1430,9 +1509,12 @@ class EntsogClient(BaseClient):
         run; a log warning says so. When another change of the filters brings
         in series the file does not hold (``countries``, a filter left out),
         only their rows of the look-back window are fetched and a
-        ``UserWarning`` says how to add the earlier ones. The window counts
-        from the last date in the whole file, so an operator that reports
-        later than ``lookback_days`` after the others needs a larger one.
+        ``UserWarning`` says how to add the earlier ones.
+
+        A series whose own last date is before the window (an operator that
+        reports late) is read again from that date. One that ended more than a
+        year before the window is read again only when the window holds new
+        rows of it; until then an info line in the log names it.
 
         Args:
             path (str | Path): CSV to create or update in place.

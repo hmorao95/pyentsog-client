@@ -278,9 +278,18 @@ warning in the log. When `countries` changes or a filter is dropped, the file
 cannot tell which series are missing: their rows of the look-back window are
 stored and a `UserWarning` says how to add the earlier ones, by running
 `update_csv` once with the file's first date as `start` (on the command line,
-with a larger `--lookback-days`). A `start` you give is used as it is. The
-window counts from the last date in the whole file, so give a larger
-`lookback_days` when one operator reports months after the others.
+with a larger `--lookback-days`). A `start` you give is used as it is.
+
+Late reports are caught up. The window counts from the last date in the whole
+file; a stored series that ends before it, such as a point whose operator
+reports months after the others, is read again from its own last date, in
+separate requests narrowed to the late series. This holds for a year: a series
+whose last row is more than 366 days before the window, such as a closed point,
+counts as ended and is not asked for, and the log names it. If new rows of it
+turn up in the window, it is read again from its last date, so it has no gap. To
+ask for it anyway, run `update_csv` once with a `start` before its last date (on
+the command line, with a larger `--lookback-days`). Do the same for a gap that
+is already in the middle of a stored series, which cannot be seen.
 
 ```python
 client.update_csv("spain.csv", "aggregated", zones="ES", start="2020")
