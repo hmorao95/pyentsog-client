@@ -31,6 +31,8 @@ Layout:
     and the spelling map.
   - `parsing.py`: field-name casing, filter values, gas days and month
     chunks, rows and page sizes of an answer.
+  - `incremental.py`: what a stored CSV holds against what `update_csv` is
+    asked for, so added filter values get their history.
   - `frames.py`: the reference-list columns, `pointDirection` keys, the
     typed time-series frame and its tidy shape.
 - `tests/`: network-mocked pytest suite: one `test_<module>.py` per module,

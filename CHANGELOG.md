@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- A point direction, point, zone, operator, indicator, direction or adjacent
+  system added on a later run of `update_csv` got only the rows of the look-back
+  window (90 days by default), without a warning, so the file held years of one
+  series and three months of the other. A value the file does not hold is now
+  fetched from the file's first date. The rest of the selection keeps to the
+  look-back window, and a `start` you give is still used as it is. Series that
+  come in another way (`countries`, a filter dropped) still get the window only,
+  now with a `UserWarning` that says how to add the earlier rows.
+
+  **Check files whose selection grew.** Rows missed by an earlier version are
+  not added on their own, as the file already holds the series: run
+  `update_csv` once with the file's first date as `start`, or on the command
+  line with a `--lookback-days` that reaches back to it.
+- `update_csv` without `start` on a file of the other dataset now raises its
+  `wrapkit.incremental.SchemaChangeError` before any request.
+
 ### Changed
 
 - `update_csv` runs on wrapkit's shared update, `update_frame`, instead of
