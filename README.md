@@ -269,6 +269,19 @@ file with other columns raises `wrapkit.incremental.SchemaChangeError`.
 `new_observations(existing, dataset, ...)` returns that delta for a DataFrame
 or CSV path without writing anything.
 
+Selections can grow. A value of `indicators`, `point_directions`, `points`,
+`zones`, `operators`, `direction` or `adjacent_systems` that the file does not
+hold yet is fetched from the file's first date; the rest keeps to the look-back
+window, and a run that adds nothing makes no extra request. A value for which
+ENTSOG has no data is asked for over that whole range on every run, with a
+warning in the log. When `countries` changes or a filter is dropped, the file
+cannot tell which series are missing: their rows of the look-back window are
+stored and a `UserWarning` says how to add the earlier ones, by running
+`update_csv` once with the file's first date as `start` (on the command line,
+with a larger `--lookback-days`). A `start` you give is used as it is. The
+window counts from the last date in the whole file, so give a larger
+`lookback_days` when one operator reports months after the others.
+
 ```python
 client.update_csv("spain.csv", "aggregated", zones="ES", start="2020")
 delta = client.new_observations(
@@ -353,6 +366,8 @@ src/pyentsog/
   client.py           Client and helpers for the ENTSOG Transparency Platform
                       API.
   frames.py           Shape API rows into frames; no HTTP.
+  incremental.py      Compare a stored CSV with what is asked for, so
+                      `update_csv` fetches missing history; no HTTP.
   indicators.py       The ENTSOG indicators, spelled as the API expects; no
                       HTTP.
   models.py           Typed records of `pyentsog`: the time-series datasets and
@@ -369,6 +384,8 @@ tests/
                       throughout.
   test_frames.py      Tests for `pyentsog.frames`: typed frames and the tidy
                       shape; no network.
+  test_incremental.py  Tests for `pyentsog.incremental`: filters added to a
+                      stored CSV.
   test_indicators.py  Tests for `pyentsog.indicators`.
   test_init.py        Tests for the package interface: exports and versions.
   test_live.py        Live smoke test against the real ENTSOG API (run with

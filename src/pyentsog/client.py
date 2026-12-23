@@ -62,6 +62,7 @@ Command line:
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import re  # For endpoint names and HTML error pages
+from collections.abc import Iterator  # For filters given as iterators
 from pathlib import Path  # For the output paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
@@ -95,6 +96,13 @@ from pyentsog.frames import (
     _keep,  # For keeping the curated columns
     _point_direction,  # For building point-direction keys
     _to_tidy,  # For the tidy shape
+)
+from pyentsog.incremental import (
+    _asked,  # For the filter values an update names
+    _held,  # For the filter values an extract holds
+    _split_added,  # For telling added filter values from stored ones
+    _stored_rows,  # For the rows of the file to update
+    _warn_new_series,  # For warning about series without their history
 )
 from pyentsog.indicators import (
     _INDICATOR_GROUPS,  # For the indicators table's groups
@@ -1329,6 +1337,72 @@ class EntsogClient(BaseClient):
         )
         return new
 
+    def _fetch_update(
+        self,
+        path: Path,
+        spec: Dataset,
+        stored: pd.DataFrame,
+        options: dict[str, Any],
+        lookback_days: int,
+    ) -> pd.DataFrame:
+        """
+        This method fetches what :meth:`update_csv` compares with a stored file.
+
+        Filter values the file does not hold are fetched from its first stored
+        date, one request range per filter that has any; the rest of the
+        selection from ``lookback_days`` before the last stored date.
+
+        Args:
+            path (Path): The stored CSV.
+            spec (Dataset): Its dataset.
+            stored (pd.DataFrame): Its rows, read as text.
+            options (dict[str, Any]): Arguments of the dataset's method,
+                without ``start``.
+            lookback_days (int): Days re-fetched before the last stored date.
+
+        Returns:
+            pd.DataFrame: The tidy rows.
+        """
+        dates = pd.to_datetime(stored["date"].dropna(), format="ISO8601")
+        first, last = dates.min().normalize(), dates.max().normalize()
+        start = last - pd.Timedelta(days=lookback_days)
+        origin = str(min(first, start).date())
+        held = _held(stored, spec)
+        added, rest = _split_added(_asked(options, held), held)
+        frames: list[pd.DataFrame] = []
+        for name, values, narrowed in added:
+            names = ", ".join(values)
+            _log.info(
+                "%s holds no rows for %s %s: fetching them from %s on",
+                path,
+                name,
+                names,
+                origin,
+            )
+            history = self._fetch(spec.key, {**options, **narrowed, "start": origin})
+            got = _held(history, spec)[name]
+            if absent := [v for v in values if v.casefold() not in got]:
+                _log.warning(
+                    "%s: no rows came back for %s %s from %s on. Until some do, "
+                    "every update asks for that whole range again; leave them "
+                    "out to avoid it",
+                    spec.key,
+                    name,
+                    ", ".join(absent),
+                    origin,
+                )
+            frames.append(history)
+        if rest is not None:
+            recent = self._fetch(
+                spec.key, {**options, **rest, "start": str(start.date())}
+            )
+            _warn_new_series(
+                path, stored, recent, spec.keys, first=first, start=start, last=last
+            )
+            frames.append(recent)
+        filled = [frame for frame in frames if not frame.empty]
+        return pd.concat(filled, ignore_index=True) if filled else frames[0]
+
     def update_csv(
         self,
         path: str | Path,
@@ -1349,6 +1423,17 @@ class EntsogClient(BaseClient):
         columns (another dataset) raises
         ``wrapkit.incremental.SchemaChangeError``.
 
+        A value of ``indicators``, ``point_directions``, ``points``,
+        ``zones``, ``operators``, ``direction`` or ``adjacent_systems`` that
+        the file does not hold yet is fetched from the file's first date. One
+        without any data is asked for again, over that whole range, on every
+        run; a log warning says so. When another change of the filters brings
+        in series the file does not hold (``countries``, a filter left out),
+        only their rows of the look-back window are fetched and a
+        ``UserWarning`` says how to add the earlier ones. The window counts
+        from the last date in the whole file, so an operator that reports
+        later than ``lookback_days`` after the others needs a larger one.
+
         Args:
             path (str | Path): CSV to create or update in place.
             dataset (str): ``operational`` or ``aggregated``.
@@ -1368,16 +1453,19 @@ class EntsogClient(BaseClient):
         path = Path(path)
         spec = _dataset(dataset)
         keys = ["date", *spec.keys]
-        options = {**kwargs, "tidy": True}
-        if "start" not in options and path.exists() and path.stat().st_size:
-            dates = pd.read_csv(path, usecols=["date"], dtype=str)["date"].dropna()
-            if not dates.empty:
-                last = pd.to_datetime(dates, format="ISO8601").max().normalize()
-                options["start"] = (last - pd.Timedelta(days=lookback_days)).date()
-        if "start" not in options:
-            msg = f"{path} does not exist yet: give a start date for the first run."
-            raise ValueError(msg)
-        fresh = self._fetch(spec.key, options)
+        # An iterator would be used up before the request is built from it.
+        options = {
+            name: list(value) if isinstance(value, Iterator) else value
+            for name, value in {**kwargs, "tidy": True}.items()
+        }
+        if "start" in options:
+            fresh = self._fetch(spec.key, options)
+        else:
+            stored = _stored_rows(path, spec)
+            if stored is None:
+                msg = f"{path} does not exist yet: give a start date for the first run."
+                raise ValueError(msg)
+            fresh = self._fetch_update(path, spec, stored, options, lookback_days)
         # wrapkit's update_frame reads the stored rows, picks the new and
         # revised ones (``value`` or ``unit`` changed), upserts them and writes
         # the file with the same bytes on every run. The tidy shape sorts by
