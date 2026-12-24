@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Fixed
 
 - A series that was reported later than the look-back window of `update_csv` (90
@@ -46,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   other columns (an extract of the other dataset, or of other options) now
   raises `wrapkit.incremental.SchemaChangeError` instead of being merged into
   a mixed file, and the file is left as it was.
-- Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
+- Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`).
 - Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
   receives is now recorded with its time and hashes, and the client can record
   and replay snapshots; files written through `wrapkit.io.write_frame` are now
@@ -274,7 +276,8 @@ The first release on PyPI (`pip install pyentsog-client`).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/pyentsog-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/pyentsog-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/pyentsog-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/hmorao95/pyentsog-client/compare/v0.1.1...v0.1.2

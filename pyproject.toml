@@ -1,6 +1,6 @@
 [project]
 name = "pyentsog-client"
-version = "0.2.0"
+version = "0.3.0"
 description = "Python wrapper for the ENTSOG Transparency Platform: European gas flows, nominations, allocations, capacities, interconnection points and balancing zones."
 readme = "README.md"
 requires-python = ">=3.12"
