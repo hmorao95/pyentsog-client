@@ -45,6 +45,13 @@ _FILTER_COLUMNS = {
 # How many series a warning names before it only counts the rest.
 _SHOWN = 3
 
+# How long before the look-back window a series may end and still be asked for on
+# every run. One that ended earlier is asked for only once it has new rows.
+_ENDED_AFTER = pd.Timedelta(days=366)
+
+# How many late series one request names, so that its address stays short.
+_BATCH = 100
+
 
 class _Added(NamedTuple):
     """
@@ -93,6 +100,30 @@ def _stored_rows(path: Path, spec: Dataset) -> pd.DataFrame | None:
     return stored
 
 
+def _filter_values(frame: pd.DataFrame, spec: Dataset) -> dict[str, pd.Series[Any]]:
+    """
+    This function returns, row by row, the value each filter has in a tidy extract.
+
+    Args:
+        frame (pd.DataFrame): A stored or fetched tidy extract.
+        spec (Dataset): Its dataset.
+
+    Returns:
+        dict[str, pd.Series[Any]]: The values by filter. Zones are written
+        without their trailing dashes.
+    """
+    columns = {
+        name: frame[col] for name, col in _FILTER_COLUMNS.items() if col in spec.keys
+    }
+    if "point_key" in spec.keys:
+        columns["point_directions"] = _point_direction(
+            frame, "operator_key", "point_key", "direction_key"
+        )
+    if "zones" in columns:
+        columns["zones"] = columns["zones"].map(_strip_key, na_action="ignore")
+    return columns
+
+
 def _held(frame: pd.DataFrame, spec: Dataset) -> dict[str, set[str]]:
     """
     This function lists the filter values a tidy extract holds, in lower case.
@@ -102,23 +133,13 @@ def _held(frame: pd.DataFrame, spec: Dataset) -> dict[str, set[str]]:
         spec (Dataset): Its dataset.
 
     Returns:
-        dict[str, set[str]]: The values by filter. Zones are written without
-        their trailing dashes.
+        dict[str, set[str]]: The values by filter, for the filters of
+        :func:`_filter_values`.
     """
-    columns = {
-        name: frame[col] for name, col in _FILTER_COLUMNS.items() if col in spec.keys
+    return {
+        name: {str(v).casefold() for v in column.dropna().unique()}
+        for name, column in _filter_values(frame, spec).items()
     }
-    if "point_key" in spec.keys:
-        columns["point_directions"] = _point_direction(
-            frame, "operator_key", "point_key", "direction_key"
-        )
-    held = {
-        name: {str(v).casefold() for v in col.dropna().unique()}
-        for name, col in columns.items()
-    }
-    if "zones" in held:
-        held["zones"] = {_strip_key(v).casefold() for v in held["zones"]}
-    return held
 
 
 def _asked(
@@ -180,6 +201,145 @@ def _split_added(
     return added, narrowed
 
 
+def _late_series(
+    stored: pd.DataFrame,
+    spec: Dataset,
+    asked: Mapping[str, list[str]],
+    start: pd.Timestamp,
+) -> pd.DataFrame:
+    """
+    This function finds the stored series that end before the look-back window.
+
+    Args:
+        stored (pd.DataFrame): The stored rows.
+        spec (Dataset): The dataset.
+        asked (Mapping[str, list[str]]): The values asked for, by filter: other
+            series are left alone.
+        start (pd.Timestamp): The first day of the window.
+
+    Returns:
+        pd.DataFrame: The last stored row of each such series, the latest first.
+    """
+    dates = pd.to_datetime(stored["date"], format="ISO8601")
+    wanted = dates.notna()
+    for name, column in _filter_values(stored, spec).items():
+        if name in asked:
+            folded = column.astype("string").str.casefold()
+            wanted &= folded.isin([v.casefold() for v in asked[name]])
+    rows = stored.assign(date=dates)[wanted].sort_values("date", ascending=False)
+    last = rows.drop_duplicates([*spec.keys])
+    return last[last["date"] < start]
+
+
+def _late_filters(
+    late: pd.DataFrame, spec: Dataset, asked: Mapping[str, list[str]]
+) -> dict[str, list[str] | None]:
+    """
+    This function narrows the filters to the values that the late series have.
+
+    ``point_directions`` names the points of the late series exactly, so it
+    replaces ``points``, ``operators`` and ``direction``.
+
+    Args:
+        late (pd.DataFrame): The late series, from :func:`_late_series`.
+        spec (Dataset): The dataset.
+        asked (Mapping[str, list[str]]): The values asked for, by filter.
+
+    Returns:
+        dict[str, list[str] | None]: The filters to change. ``direction``
+        otherwise stays as it is, since it takes one value. A filter the user
+        left out stays out when a value is missing or holds a comma, which
+        cannot be asked for, and so do ``zones``: a stored zone that ENTSOG
+        no longer lists would be an error.
+    """
+    values = _filter_values(late, spec)
+    values.pop("direction", None)
+    narrowed: dict[str, list[str] | None] = {}
+    if "point_directions" in values and values["point_directions"].notna().all():
+        narrowed = dict.fromkeys(("points", "operators", "direction"))
+        del values["points"], values["operators"]
+    for name, column in values.items():
+        texts = column.unique().tolist()
+        if name in asked:
+            held = {str(v).casefold() for v in texts}
+            narrowed[name] = [v for v in asked[name] if v.casefold() in held]
+        elif name != "zones" and not any(pd.isna(v) or "," in v for v in texts):
+            narrowed[name] = texts
+    return narrowed
+
+
+def _names(frame: pd.DataFrame, keys: Sequence[str]) -> list[str]:
+    """
+    This function names the series of each row.
+
+    Args:
+        frame (pd.DataFrame): Stored or fetched rows.
+        keys (Sequence[str]): The columns that identify a series.
+
+    Returns:
+        list[str]: Such as ``FR / BUTTER``, in the order of the rows.
+    """
+    rows = key_strings(frame, keys).itertuples(index=False, name=None)
+    return [" / ".join(part for part in row if part) for row in rows]
+
+
+def _split_ended(
+    late: pd.DataFrame, recent: pd.DataFrame, keys: Sequence[str], start: pd.Timestamp
+) -> tuple[pd.DataFrame, list[str]]:
+    """
+    This function sets apart the late series that ended long ago.
+
+    Args:
+        late (pd.DataFrame): The late series, from :func:`_late_series`.
+        recent (pd.DataFrame): The rows fetched for the look-back window.
+        keys (Sequence[str]): The columns that identify a series.
+        start (pd.Timestamp): The first day of the window.
+
+    Returns:
+        tuple[pd.DataFrame, list[str]]: The series to read again, which end at
+        most ``_ENDED_AFTER`` before the window or have rows in it, and the
+        names of the others.
+    """
+    names = pd.Series(_names(late, keys), index=late.index, dtype="object")
+    again = (late["date"] >= start - _ENDED_AFTER) | names.isin(_names(recent, keys))
+    return late[again], names[~again].tolist()
+
+
+def _quiet(late: pd.DataFrame, found: pd.DataFrame, keys: Sequence[str]) -> list[str]:
+    """
+    This function names the late series that still have no row after their last stored one.
+
+    Args:
+        late (pd.DataFrame): The last stored row of each late series.
+        found (pd.DataFrame): The rows fetched for them.
+        keys (Sequence[str]): The columns that identify a series.
+
+    Returns:
+        list[str]: The series.
+    """
+    rows = found.sort_values("date")
+    newest = dict(zip(_names(rows, keys), rows["date"], strict=True))
+    return [
+        name
+        for name, last in zip(_names(late, keys), late["date"], strict=True)
+        if name not in newest or newest[name] <= last
+    ]
+
+
+def _some(names: list[str]) -> str:
+    """
+    This function lists the first few series for a message and counts the rest.
+
+    Args:
+        names (list[str]): The series.
+
+    Returns:
+        str: Such as ``FR / BUTTER; DE / BUTTER; IT / BUTTER and 4 more``.
+    """
+    more = f" and {len(names) - _SHOWN} more" if len(names) > _SHOWN else ""
+    return "; ".join(names[:_SHOWN]) + more
+
+
 def _warn_new_series(
     path: Path,
     stored: pd.DataFrame,
@@ -214,10 +374,9 @@ def _warn_new_series(
     ]
     if not new:
         return
-    shown = "; ".join(" / ".join(part for part in row if part) for row in new[:_SHOWN])
-    more = f" and {len(new) - _SHOWN} more" if len(new) > _SHOWN else ""
+    shown = _some([" / ".join(part for part in row if part) for row in new])
     msg = (
-        f"{path} did not hold {len(new)} of the series fetched ({shown}{more}), "
+        f"{path} did not hold {len(new)} of the series fetched ({shown}), "
         f"and only their rows from {start.date()} on were fetched. If a filter "
         f"was added or widened, run update_csv once with start='{first.date()}' "
         "to add their earlier rows (on the command line, with "

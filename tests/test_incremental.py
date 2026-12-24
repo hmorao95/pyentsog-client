@@ -174,3 +174,165 @@ def test_file_of_another_dataset(
         client.update_csv(path, "operational", points="ITP-90001", **FLOW)
     assert not fake.calls
     assert path.read_bytes() == written
+
+
+def until(fake: FakeEntsog, table: str, field: str, ends: dict[str, str]) -> None:
+    """This function drops the served rows of some values after their last gas day."""
+    fake.tables[table] = [
+        r for r in fake.tables[table] if r["periodFrom"][:10] <= ends.get(r[field], "9")
+    ]
+
+
+def test_late_point(client: EntsogClient, fake: FakeEntsog, tmp_path: Path) -> None:
+    """This function checks that a point reported after the window leaves no hole, also next to an added one."""
+    path = tmp_path / "flows.csv"
+    full = fake.tables["daily"]
+    until(fake, "daily", "pointKey", {"ITP-90002": "2024-03-31"})
+    client.update_csv(
+        path, "operational", start="2024", operators="ES-TSO-9001", **FLOW
+    )
+    assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 91}
+    fake.tables["daily"] = full
+    fake.calls.clear()
+    both: dict[str, Any] = {
+        "indicators": ["Physical Flow", "Nomination"],
+        "operators": "ES-TSO-9001",
+        "end": "2024-12-31",
+    }
+    client.update_csv(path, "operational", **both)
+    stored = pd.read_csv(path)
+    assert stored.groupby(["indicator", "point_key"]).size().tolist() == [YEAR] * 4
+    late = [q for q in fake.data_calls() if "pointDirection" in q]
+    assert {(q["indicator"], q["pointDirection"]) for q in late} == {
+        ("Physical Flow", TWO)
+    }
+    assert min(q["from"] for q in late) == "2024-03-31"
+    assert all("operatorKey" not in q for q in late)
+    # Nothing is late any more: only the window's three months, as before.
+    fake.calls.clear()
+    assert client.update_csv(path, "operational", **both).empty
+    assert len(fake.calls) == 3
+
+
+def test_late_and_closed_points(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """This function checks that a closed point is named in the log and does not widen the other requests."""
+    monkeypatch.setattr("pyentsog.client._BATCH", 1, raising=False)
+    path = tmp_path / "flows.csv"
+    row = fake.tables["daily"][0]
+    fake.tables["daily"] += days(row, pointKey="ITP-90003", pointLabel="Closed")
+    until(fake, "daily", "pointKey", {"ITP-90003": "2024-02-29"})
+    full = fake.tables["daily"]
+    until(fake, "daily", "pointKey", {"ITP-90002": "2024-08-31"})
+    client.update_csv(path, "operational", start="2024", **FLOW)
+    fake.tables["daily"] = full
+    fake.calls.clear()
+    with caplog.at_level("INFO", logger="pyentsog"):
+        client.update_csv(path, "operational", **FLOW)
+    assert counts(path, "point_key") == {
+        "ITP-90001": YEAR,
+        "ITP-90002": YEAR,
+        "ITP-90003": 60,
+    }
+    firsts: dict[str | None, str] = {}
+    for query in fake.data_calls():
+        firsts.setdefault(query.get("pointDirection"), query["from"])
+    closed = ONE.replace("90001", "90003")
+    assert firsts == {TWO: "2024-08-31", closed: "2024-02-29", None: "2024-10-02"}
+    quiet = [m for m in caplog.messages if "no newer rows for" in m]
+    assert len(quiet) == 1
+    assert "1 series (Physical Flow / " in quiet[0]
+    assert "ITP-90003" in quiet[0]
+    # A point that is no longer asked for is left alone.
+    fake.calls.clear()
+    client.update_csv(path, "operational", point_directions=[ONE, TWO], **FLOW)
+    assert len(fake.calls) == 3
+
+
+def test_late_hours(client: EntsogClient, fake: FakeEntsog, tmp_path: Path) -> None:
+    """This function checks that hourly data are read again from the gas day of the last hour, not its UTC date."""
+    path = tmp_path / "hours.csv"
+    hours = pd.date_range("2024-01-01 06:00", periods=240, freq="h", tz="CET")
+    full = [
+        {
+            **fake.tables["daily"][0],
+            "pointKey": key,
+            "id": f"{key}{hour}",
+            "periodType": "hour",
+            "periodFrom": hour.isoformat(),
+            "periodTo": (hour + pd.Timedelta(hours=1)).isoformat(),
+        }
+        for key in ("ITP-90001", "ITP-90002")
+        for hour in hours
+    ]
+    # The second point stops at 02:00 UTC on 4 January, in the gas day of the 3rd.
+    fake.tables["hourly"] = full[: 240 + 70]
+    args: dict[str, Any] = {
+        "indicators": "Physical Flow",
+        "period_type": "hour",
+        "end": "2024-01-10",
+    }
+    client.update_csv(path, "operational", start="2024", **args)
+    assert counts(path, "point_key") == {"ITP-90001": 240, "ITP-90002": 70}
+    fake.tables["hourly"] = full
+    client.update_csv(path, "operational", lookback_days=2, **args)
+    assert counts(path, "point_key") == {"ITP-90001": 240, "ITP-90002": 240}
+
+
+@pytest.mark.parametrize("zones", [{}, {"zones": ["es", "fr"]}])
+def test_late_zone(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path, zones: dict[str, Any]
+) -> None:
+    """This function checks that a late zone is completed, also when the zone filter is left out."""
+    path = tmp_path / "zones.csv"
+    full = fake.tables["aggregateddata"]
+    until(fake, "aggregateddata", "bzKey", {"FR----------": "2024-03-31"})
+    client.update_csv(path, "aggregated", start="2024", end="2024-12-31", **zones)
+    fake.tables["aggregateddata"] = full
+    client.update_csv(path, "aggregated", end="2024-12-31", **zones)
+    assert counts(path, "bz_key") == {"ES---------": YEAR, "FR----------": YEAR}
+    first = next(
+        q for q in fake.data_calls("aggregateddata") if q["from"] == "2024-03-31"
+    )
+    assert first.get("bzKey") == ("FR----------" if zones else None)
+
+
+def test_point_closed_years_ago(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """This function checks that a point closed years ago costs no request, and is complete once it resumes."""
+    path = tmp_path / "flows.csv"
+    until(fake, "daily", "pointKey", {"ITP-90002": ""})
+    base = {**fake.tables["daily"][0], "pointKey": "ITP-90002"}
+    old = [
+        {
+            **base,
+            "id": f"old{day}",
+            "periodFrom": f"{day:%Y-%m-%d}T06:00:00+01:00",
+            "periodTo": f"{day + pd.Timedelta(days=1):%Y-%m-%d}T06:00:00+01:00",
+        }
+        for day in pd.date_range("2022-12-01", "2024-12-31")
+    ]
+    open_rows = fake.tables["daily"]
+    fake.tables["daily"] = [*open_rows, *old[:31]]
+    client.update_csv(path, "operational", start="2022-12", **FLOW)
+    assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 31}
+    fake.calls.clear()
+    with caplog.at_level("INFO", logger="pyentsog"):
+        assert client.update_csv(path, "operational", **FLOW).empty
+    assert len(fake.calls) == 3
+    named = [m for m in caplog.messages if "1 series ended more than a year" in m]
+    assert len(named) == 1
+    assert "ITP-90002" in named[0]
+    # It resumes: the days between its last row and the window come too.
+    fake.tables["daily"] = [*open_rows, *old]
+    client.update_csv(path, "operational", **FLOW)
+    assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": len(old)}
