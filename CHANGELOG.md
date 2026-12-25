@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- Gas days that an operator starts at 05:00 Central European time were dated one
+  day early, in every version so far. This concerns the Romanian operator
+  (`RO-TSO-0001`) on the gas days 31 October 2021 to 26 March 2022, 30 October
+  2022 and 29 October 2023, in point and zone data, and Finnish zone data and
+  calorific values (seen on 15 December 2021; how long it lasted is not known).
+  In the tidy shape 30 October 2021 held the value of 31 October, every day after
+  it the value of the next day, and 26 March 2022 was missing; a single day asked
+  for alone came back empty. Daily data now carry the day the operator wrote.
+
+  **Fetch the affected data again before 31 December 2026.** ENTSOG removes data
+  older than about five years, and the autumn of 2021 may go at the turn of the
+  year:
+
+  - A tidy CSV: run `update_csv` once with this version and `start="2021-10-30"`
+    (on the command line, with a `--lookback-days` that reaches back to that
+    day). It overwrites the shifted days and adds the missing one.
+  - Any other tidy extract: fetch it again.
+  - An extract in the default shape: no new request is needed. Its
+    **`period_from` column is right in 0.3.0 as well**: the date in it is the gas
+    day; only `gas_day` is one day early. The one row that can be missing is the
+    first day asked for.
+  - If this version comes too late for you, save the winter with 0.3.0 in the
+    default shape (`tidy=False`) from 29 October 2021 on, and use the date of
+    `period_from`. Once the data are gone, a tidy file can still be corrected by
+    moving those rows one day forward; only the value of 30 October 2021 itself
+    (and of 29 October 2022 and 28 October 2023) cannot be recovered from it.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

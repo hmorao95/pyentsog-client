@@ -783,7 +783,7 @@ class EntsogClient(BaseClient):
                 high.date(),
                 fresh,
             )
-        frame = _data_frame(rows, spec)
+        frame = _data_frame(rows, spec, period_type)
         inside = frame["gas_day"].between(first, last) | frame["gas_day"].isna()
         frame = frame[inside].reset_index(drop=True)
         _log.info(

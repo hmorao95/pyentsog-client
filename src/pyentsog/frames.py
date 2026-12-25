@@ -25,8 +25,18 @@ if TYPE_CHECKING:
 
 
 # A gas day starts at 06:00 Central European (summer) time, the wall-clock
-# time in which the API writes its periods.
+# time in which the API writes its periods. It dates the hours of hourly data.
 _GAS_DAY_START = pd.Timedelta(hours=6)
+
+# A daily record is dated by the day the operator wrote, whatever the hour:
+# Romania and Finland start some gas days at 05:00, France at 07:00 or 08:00.
+# Only a day that starts before this hour (at midnight, in the records seen)
+# belongs to the gas day under way, under which ENTSOG files it.
+_NIGHT_ENDS = 3
+
+# A period longer than this holds for several gas days; a single one lasts 23
+# to 25 hours.
+_ONE_DAY = pd.Timedelta(hours=36)
 
 
 # --------------------------------------------------------------------------- #
@@ -165,30 +175,54 @@ def _keep(frame: pd.DataFrame, columns: Sequence[str], *, full: bool) -> pd.Data
     return frame.reset_index(drop=True)
 
 
-def _local_gas_day(period_from: pd.Series[Any]) -> pd.Series[Any]:
+def _written(times: pd.Series[Any]) -> pd.Series[Any]:
     """
-    This function returns the gas day of each period start.
-
-    The API writes times in Central European (summer) time, and a gas day runs
-    from 06:00 to 06:00 local time, so the gas day is the date of the local
-    start time six hours earlier.
+    This function reads the wall-clock time the API wrote, without its offset.
 
     Args:
-        period_from (pd.Series[Any]): ISO times such as
+        times (pd.Series[Any]): ISO times such as
             ``2024-01-01T06:00:00+01:00``.
+
+    Returns:
+        pd.Series[Any]: The local times, timezone-naive.
+    """
+    return pd.to_datetime(
+        times.astype("string").str.slice(0, 19),
+        errors="coerce",
+        format="%Y-%m-%dT%H:%M:%S",
+    )
+
+
+def _gas_day(frame: pd.DataFrame, period_type: str) -> pd.Series[Any]:
+    """
+    This function returns the gas day on which each record starts.
+
+    An hour belongs to the gas day that runs from 06:00 to 06:00 local time. A
+    daily record keeps the date written in ``period_from``, as not every
+    operator starts its day at 06:00 (see ``_NIGHT_ENDS`` for days that start
+    at midnight).
+
+    Args:
+        frame (pd.DataFrame): Rows with ``period_from`` and ``period_to`` as
+            the API wrote them.
+        period_type (str): ``day`` or ``hour``.
 
     Returns:
         pd.Series[Any]: The gas days, ``datetime64[ns]`` at midnight.
     """
-    local = pd.to_datetime(
-        period_from.astype("string").str.slice(0, 19),
-        errors="coerce",
-        format="%Y-%m-%dT%H:%M:%S",
-    )
-    return (local - _GAS_DAY_START).dt.normalize().astype("datetime64[ns]")
+    start = _written(frame["period_from"])
+    if period_type == "hour":
+        day = (start - _GAS_DAY_START).dt.normalize()
+    else:
+        single = _written(frame["period_to"]) - start <= _ONE_DAY
+        night = single & (start.dt.hour < _NIGHT_ENDS)
+        day = start.dt.normalize() - pd.to_timedelta(night.astype("int64"), unit="D")
+    return day.astype("datetime64[ns]")
 
 
-def _data_frame(rows: Sequence[Mapping[str, Any]], spec: Dataset) -> pd.DataFrame:
+def _data_frame(
+    rows: Sequence[Mapping[str, Any]], spec: Dataset, period_type: str
+) -> pd.DataFrame:
     """
     This function types the rows of a time-series answer.
 
@@ -199,6 +233,7 @@ def _data_frame(rows: Sequence[Mapping[str, Any]], spec: Dataset) -> pd.DataFram
     Args:
         rows (Sequence[Mapping[str, Any]]): The decoded rows.
         spec (Dataset): The dataset they belong to.
+        period_type (str): ``day`` or ``hour``.
 
     Returns:
         pd.DataFrame: The typed rows.
@@ -208,7 +243,7 @@ def _data_frame(rows: Sequence[Mapping[str, Any]], spec: Dataset) -> pd.DataFram
     for col in base:
         if col not in frame.columns:
             frame[col] = pd.Series(pd.NA, index=frame.index, dtype="object")
-    frame.insert(0, "gas_day", _local_gas_day(frame["period_from"]))
+    frame.insert(0, "gas_day", _gas_day(frame, period_type))
     for col in ("period_from", "period_to", "last_update_date_time"):
         if col in frame.columns:
             frame[col] = pd.to_datetime(

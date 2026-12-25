@@ -197,6 +197,10 @@ The platform publishes gas days, which run from 06:00 to 06:00 Central
 European (summer) time. `start` and `end` name gas days, both inclusive;
 `end="2024"` runs through gas day 2024-12-31, and no `end` means today.
 
+A daily record is dated by the day the operator wrote, also when its gas day
+starts at another hour: Romania and Finland report 05:00 for part of the data,
+France 07:00 or 08:00.
+
 The default frames carry `gas_day` (a date) plus `period_from` and
 `period_to` as UTC timestamps. In the tidy shape `date` is the gas day for
 daily data and the hour's start in UTC (timezone-naive) for hourly data.

@@ -2,6 +2,8 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+from pathlib import Path  # For the stored CSV
+
 import pandas as pd  # For the expected date
 import polars as pl  # For checking the polars result
 import pytest  # For raises checks
@@ -9,6 +11,9 @@ import pytest  # For raises checks
 from fakes import (
     ES_EXIT,  # For the Spanish exit point direction
     FR_ENTRY,  # For the French entry point direction
+    FakeEntsog,  # For the fake service
+    fixture_rows,  # For the rows of a fixture
+    record,  # For made-up daily records
 )
 from pyentsog import EntsogClient  # For the client fixture's type
 
@@ -62,3 +67,117 @@ def test_aggregated_data_tidy(client: EntsogClient) -> None:
     )
     with pytest.raises(ValueError, match="at least one indicator"):
         client.aggregated_data("2024-01-01", indicators=[])
+
+
+# --------------------------------------------------------------------------- #
+# Gas days of daily records
+# --------------------------------------------------------------------------- #
+# A winter with the clock changes of 31 October 2021 and 27 March 2022.
+WINTER = pd.date_range("2021-10-25", "2022-04-05")
+
+
+def winter(country: str) -> pd.Series:
+    """
+    This function returns the hour at which a country's gas days start, by gas day.
+
+    Spain starts at 06:00 local time all year. Romania starts at 06:00 in
+    summer and is reported at 05:00 from one clock change to the other.
+    """
+    hours = pd.Series(6, index=WINTER)
+    if country == "RO":
+        hours["2021-10-31":"2022-03-26"] = 5
+    return hours
+
+
+@pytest.fixture(params=["RO", "ES"])
+def border(request: pytest.FixtureRequest, fake: FakeEntsog) -> str:
+    """This function serves the flows of a Romanian or a Spanish operator, valued 0, 1, 2, ... by gas day."""
+    operator = f"{request.param}-TSO-9001"
+    hours = winter(request.param)
+    fake.tables["daily"] = [
+        record(
+            day + pd.Timedelta(hours=hour),
+            day + pd.Timedelta(days=1, hours=hours.get(day + pd.Timedelta(days=1), 6)),
+            number,
+            indicator="Physical Flow",
+            operatorKey=operator,
+        )
+        for number, (day, hour) in enumerate(hours.items())
+    ]
+    return operator
+
+
+def test_gas_days_over_a_winter(client: EntsogClient, border: str) -> None:
+    """This function checks that each flow keeps the gas day the operator wrote, over both clock changes."""
+    tidy = client.physical_flows(
+        "2021-10-25", "2022-04-05", operators=border, tidy=True
+    )
+    assert tidy["date"].tolist() == WINTER.tolist()
+    assert tidy["value"].tolist() == list(range(len(WINTER)))
+    frame = client.physical_flows("2021-10-25", "2022-04-05", operators=border)
+    assert frame["gas_day"].tolist() == WINTER.tolist()
+
+
+@pytest.mark.parametrize(
+    "day",
+    [
+        "2021-10-30",  # the last day of summer time
+        "2021-10-31",  # the clock goes back
+        "2021-12-15",
+        "2022-03-26",  # the last day of winter time
+        "2022-03-27",  # the clock goes forward
+        "2022-04-01",
+    ],
+)
+def test_one_gas_day_alone(client: EntsogClient, border: str, day: str) -> None:
+    """This function checks that a gas day asked for alone gives its own value."""
+    tidy = client.physical_flows(day, day, operators=border, tidy=True)
+    assert tidy["date"].tolist() == [pd.Timestamp(day)]
+    assert tidy["value"].tolist() == [WINTER.get_loc(day)]
+
+
+def test_zone_gas_day_that_starts_early(client: EntsogClient, fake: FakeEntsog) -> None:
+    """This function checks that zone data starting at 05:00 keep their gas day."""
+    zone = fixture_rows("aggregateddata.json")[0]
+    times = {
+        "periodFrom": "2021-12-15T05:00:00+01:00",
+        "periodTo": "2021-12-16T05:00:00+01:00",
+    }
+    fake.tables["aggregateddata"] = [{**zone, **times}]
+    tidy = client.aggregated_data("2021-12-15", "2021-12-15", tidy=True)
+    assert tidy["date"].tolist() == [pd.Timestamp("2021-12-15")]
+
+
+def test_day_that_starts_at_midnight(client: EntsogClient, fake: FakeEntsog) -> None:
+    """This function checks that a day from midnight belongs to the gas day under way, as the platform files it."""
+    fake.tables["daily"] = [
+        record("2021-12-16 00:00", "2021-12-17 00:00", 11.2, indicator="GCV")
+    ]
+    tidy = client.operational_data("GCV", "2021-12-15", "2021-12-15", tidy=True)
+    assert tidy["date"].tolist() == [pd.Timestamp("2021-12-15")]
+
+
+def test_update_repairs_shifted_days(
+    client: EntsogClient, border: str, tmp_path: Path
+) -> None:
+    """This function checks that an update from before the winter corrects a file dated by version 0.3.0."""
+    path = tmp_path / "flows.csv"
+    right = client.physical_flows(
+        "2021-10-25", "2022-04-05", operators=border, tidy=True
+    )
+    # Version 0.3.0 dated a day that starts at 05:00 one day early, and the
+    # later of the two rows of 30 October stayed.
+    early = right["date"].map(winter(border[:2])) == 5
+    old = right.assign(date=right["date"] - pd.to_timedelta(early.astype(int), "D"))
+    old.drop_duplicates("date", keep="last").to_csv(path, index=False)
+    client.update_csv(
+        path,
+        "operational",
+        indicators="Physical Flow",
+        operators=border,
+        start="2021-10-25",
+        end="2022-04-05",
+    )
+    stored = pd.read_csv(path, parse_dates=["date"])
+    assert stored["date"].tolist() == WINTER.tolist()
+    assert stored["value"].tolist() == right["value"].tolist()

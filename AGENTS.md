@@ -127,6 +127,11 @@ versions in `uv.lock` if it moved them past those.
   CET). `_series` sends one day more for hourly data and cuts rows outside
   the asked gas days. The `timezone` parameter is not sent (only `WET` works
   reliably; `UTC` is ignored).
+- Not every operator starts its gas day at 06:00: Romania and Finland are at
+  05:00 in winter 2021-22 and on single clock-change days, France at 07:00 or
+  08:00, and a few records start at midnight. `_gas_day` keeps the date written
+  in `periodFrom`; only a single day that starts at midnight counts to the day
+  before, as in the record's `id`.
 - Heavy queries get an HTML "500 Internal Server Error" page asking for
   narrower queries (under 5 seconds, `pointDirection`, short ranges, no
   concurrency). 500 is not in the retry statuses on purpose.

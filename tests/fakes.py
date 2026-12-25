@@ -38,8 +38,40 @@ def fixture_rows(name: str) -> list[dict[str, Any]]:
 
 
 def gas_day(period_from: str) -> pd.Timestamp:
-    """This function returns the gas day of an API period start, as the platform defines it."""
+    """This function returns the gas day of an hour, which runs from 06:00 to 06:00 local time."""
     return (pd.Timestamp(period_from[:19]) - pd.Timedelta(hours=6)).normalize()
+
+
+def utc_day(time: str) -> pd.Timestamp:
+    """This function returns the UTC date of a time, by which the platform picks daily records."""
+    return pd.Timestamp(time).tz_convert("UTC").tz_localize(None).normalize()
+
+
+def local(time: object) -> str:
+    """This function writes a local time as the platform does; a day alone starts at 06:00."""
+    stamp = pd.Timestamp(str(time))
+    if len(str(time)) == len("2024-01-01"):
+        stamp += pd.Timedelta(hours=6)
+    return stamp.tz_localize("CET").isoformat()
+
+
+def record(first: object, end: object, value: object, **fields: Any) -> dict[str, Any]:
+    """This function returns a made-up daily record of the French entry point, from one time to another."""
+    known = {
+        "indicator": "Firm Technical",
+        "operatorKey": "FR-TSO-9001",
+        "directionKey": "entry",
+        **fields,
+    }
+    name = "".join(str(v) for v in known.values())
+    return {
+        **fixture_rows("operationaldatas_day.json")[0],
+        **known,
+        "id": f"1{name}{first}{end}",
+        "periodFrom": local(first),
+        "periodTo": local(end),
+        "value": value,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -99,14 +131,20 @@ class FakeEntsog:
 
     @staticmethod
     def _dated(row: dict[str, Any], query: dict[str, str]) -> bool:
-        """This method tells whether a row's gas day is inside ``from``/``to`` (``to`` exclusive for hours)."""
+        """
+        This method tells whether a row is in force between ``from`` and ``to``.
+
+        ``to`` is exclusive for hours. A daily record that holds for longer is
+        returned whenever its period overlaps the asked days.
+        """
         if "from" not in query or "to" not in query:
             return True
-        day = gas_day(row["periodFrom"])
         low, high = pd.Timestamp(query["from"]), pd.Timestamp(query["to"])
         if query.get("periodType") == "hour":
-            return bool(low <= day < high)
-        return bool(low <= day <= high)
+            return bool(low <= gas_day(row["periodFrom"]) < high)
+        first = utc_day(row["periodFrom"])
+        end = max(utc_day(row["periodTo"]), first + pd.Timedelta(days=1))
+        return bool(first <= high and end > low)
 
     def request(self, endpoint: str, params: Any = ()) -> dict[str, Any] | None:
         """This method answers one request like the platform would."""
@@ -163,7 +201,33 @@ class FakeSession:
         return self.responses.pop(0)
 
 
-def session_client(session: FakeSession, **kwargs: Any) -> EntsogClient:
+ARCHIVED = {
+    "message": "Data on the TP is archived on a rolling basis. Check the TP Archives."
+}
+
+
+class ArchiveSession:
+    """This class answers from a fake service, except for the gas days before ``before``, which are archived."""
+
+    def __init__(self, fake: FakeEntsog, before: str) -> None:
+        """This method sets up the fake."""
+        self.fake = fake
+        self.before = before
+        self.headers: dict[str, str] = {}
+
+    def get(self, url: str, **kwargs: Any) -> FakeResponse:
+        """This method returns the service's answer, or the 404 for archived data."""
+        if dict(kwargs["params"]).get("from", self.before) < self.before:
+            return FakeResponse(404, ARCHIVED)
+        payload = self.fake.request(url.rsplit("/", 1)[1], kwargs["params"])
+        if payload is None:
+            return FakeResponse(404, {"message": "No result found"})
+        return FakeResponse(200, payload)
+
+
+def session_client(
+    session: FakeSession | ArchiveSession, **kwargs: Any
+) -> EntsogClient:
     """This function builds a client on a fake session (the test's sleeps are recorded)."""
     return EntsogClient(
         requests_per_second=None,
