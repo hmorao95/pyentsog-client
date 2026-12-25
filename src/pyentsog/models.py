@@ -61,6 +61,7 @@ _DATASET_LIST = (
         (
             "gas_day",
             "period_from",
+            "period_to",
             "indicator",
             "operator_key",
             "point_key",

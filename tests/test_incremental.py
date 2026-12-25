@@ -9,7 +9,11 @@ import pandas as pd  # For the made-up days and reading the CSV
 import pytest  # For fixtures, expected errors and warnings
 from wrapkit.incremental import SchemaChangeError  # For a file of another dataset
 
-from fakes import FakeEntsog, fixture_rows  # For the fake service and its rows
+from fakes import (
+    FakeEntsog,  # For the fake service
+    fixture_rows,  # For the rows of a fixture
+    record,  # For made-up daily records
+)
 from pyentsog import EntsogClient  # For the client type hints
 
 ONE = "ES-TSO-9001ITP-90001exit"
@@ -336,3 +340,84 @@ def test_point_closed_years_ago(
     fake.tables["daily"] = [*open_rows, *old]
     client.update_csv(path, "operational", **FLOW)
     assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": len(old)}
+
+
+# --------------------------------------------------------------------------- #
+# Capacities, which hold for several gas days
+# --------------------------------------------------------------------------- #
+CAPACITY: dict[str, Any] = {"indicators": "Firm Booked", "end": "2024-12-31"}
+
+
+def booked(first: str, end: str, value: int, **fields: Any) -> dict[str, Any]:
+    """This function returns a made-up booked capacity of the French entry point."""
+    return record(first, end, value, indicator="Firm Booked", **fields)
+
+
+def test_revised_capacity(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that a period split by a new booking is revised on the days that changed."""
+    path = tmp_path / "capacity.csv"
+    fake.tables["daily"] = [
+        booked("2023-10-01", "2024-10-01", 5),
+        booked("2024-10-01", "2025-10-01", 7),
+    ]
+    client.update_csv(path, "operational", start="2024", **CAPACITY)
+    assert counts(path, "value") == {"5.0": 274, "7.0": 92}
+    assert client.update_csv(path, "operational", **CAPACITY).empty
+    fake.tables["daily"][1:] = [
+        booked("2024-10-01", "2024-12-30", 7),
+        booked("2024-12-30", "2025-10-01", 9),
+    ]
+    delta = client.update_csv(path, "operational", **CAPACITY)
+    assert delta["date"].dt.day.tolist() == [30, 31]
+    assert counts(path, "value") == {"5.0": 274, "7.0": 90, "9.0": 2}
+
+
+@pytest.fixture
+def first_days(fake: FakeEntsog, tmp_path: Path) -> Path:
+    """This function returns a CSV as version 0.3.0 wrote it: each period on its first gas day only."""
+    fake.tables["daily"] = [
+        booked("2024-01-01", "2024-04-01", 5),
+        booked("2024-04-01", "2024-10-10", 6),
+        booked("2024-10-10", "2025-10-01", 7),
+        booked("2024-12-31", "2025-01-01", 3, pointKey="ITP-90002"),
+    ]
+    path = tmp_path / "capacity.csv"
+    stored = pd.DataFrame(
+        {
+            "date": ["2024-01-01", "2024-04-01", "2024-10-10", "2024-12-31"],
+            "indicator": "Firm Booked",
+            "point_key": ["ITP-90001"] * 3 + ["ITP-90002"],
+            "point_label": "VIP NORTE",
+            "operator_key": "FR-TSO-9001",
+            "operator_label": "Alfagas",
+            "direction_key": "entry",
+            "value": [5.0, 6.0, 7.0, 3.0],
+            "unit": "kWh/d",
+        }
+    )
+    stored.to_csv(path, index=False, lineterminator="\n")
+    return path
+
+
+def test_file_with_first_days_only(client: EntsogClient, first_days: Path) -> None:
+    """This function checks that a file of version 0.3.0 is not mixed with daily rows, and how to complete it."""
+    written = first_days.read_bytes()
+    for start in ({}, {"start": "2024-06"}):
+        with pytest.raises(SchemaChangeError, match="first gas day only") as caught:
+            client.update_csv(first_days, "operational", **CAPACITY, **start)
+        assert "lookback_days=365" in str(caught.value)
+        assert first_days.read_bytes() == written
+    client.update_csv(first_days, "operational", lookback_days=365, **CAPACITY)
+    assert counts(first_days, "value") == {"5.0": 91, "6.0": 192, "7.0": 83, "3.0": 1}
+    # Complete now, so the next run is an ordinary one.
+    assert client.update_csv(first_days, "operational", **CAPACITY).empty
+
+
+def test_first_days_only_completed_from_the_start(
+    client: EntsogClient, first_days: Path
+) -> None:
+    """This function checks that a start at the file's first day completes a file of version 0.3.0."""
+    client.update_csv(first_days, "operational", start="2024", **CAPACITY)
+    assert counts(first_days, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 1}

@@ -181,3 +181,88 @@ def test_update_repairs_shifted_days(
     stored = pd.read_csv(path, parse_dates=["date"])
     assert stored["date"].tolist() == WINTER.tolist()
     assert stored["value"].tolist() == right["value"].tolist()
+
+
+# --------------------------------------------------------------------------- #
+# Records that hold for several gas days
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def technical(fake: FakeEntsog) -> None:
+    """This function serves a technical capacity in four periods that cover 2024."""
+    fake.tables["daily"] = [
+        record("2023-11-01", "2024-05-01", 224),
+        record("2024-05-01", "2024-07-01", 264),
+        record("2024-07-01", "2024-11-01", 284),
+        record("2024-11-01", "2025-05-01", 225),
+    ]
+
+
+@pytest.mark.usefixtures("technical")
+def test_capacity_on_every_gas_day(client: EntsogClient) -> None:
+    """This function checks that the tidy shape has a capacity on each gas day it holds, from the first day asked for."""
+    tidy = client.capacities("2024", "2024", tidy=True)
+    assert tidy["date"].tolist() == pd.date_range("2024", "2024-12-31").tolist()
+    assert tidy["date"].dtype == "datetime64[ns]"
+    runs = tidy.groupby("value")["date"].agg(["min", "max"])
+    assert {v: (f"{a:%m-%d}", f"{z:%m-%d}") for v, a, z in runs.itertuples()} == {
+        224: ("01-01", "04-30"),
+        264: ("05-01", "06-30"),
+        284: ("07-01", "10-31"),
+        225: ("11-01", "12-31"),
+    }
+    one = client.capacities("2024-03-25", "2024-03-25", tidy=True)
+    assert one["date"].tolist() == [pd.Timestamp("2024-03-25")]
+    assert one["value"].tolist() == [224]
+
+
+@pytest.mark.usefixtures("technical")
+def test_capacity_records_by_default(client: EntsogClient) -> None:
+    """This function checks that the default shape keeps one row per record, also one that began before the start."""
+    frame = client.capacities("2024", "2024")
+    assert frame["gas_day"].dt.strftime("%Y-%m-%d").tolist() == [
+        "2023-11-01",
+        "2024-05-01",
+        "2024-07-01",
+        "2024-11-01",
+    ]
+    assert frame["period_to"].iloc[0] == pd.Timestamp("2024-05-01 04:00", tz="UTC")
+    assert len(client.capacities("2024-06", "2024-06")) == 1
+
+
+@pytest.mark.parametrize(
+    ("end", "begin"),
+    [
+        ("2024-06-10 06:00", "2024-06-10 06:00"),
+        ("2024-06-10 00:00", "2024-06-10 06:00"),
+        ("2024-06-10 06:00", "2024-06-10 00:00"),
+        ("2024-06-10 08:00", "2024-06-10 08:00"),
+        ("2024-06-09 21:59:59", "2024-06-10 01:00"),
+    ],
+)
+def test_periods_meet_without_gap_or_overlap(
+    client: EntsogClient, fake: FakeEntsog, end: str, begin: str
+) -> None:
+    """This function checks that a period followed by another ends the gas day before, whatever the hour written."""
+    # The first record has the later update, so an overlap would show its value.
+    fake.tables["daily"] = [
+        record("2024-06-01", end, 1, lastUpdateDateTime="2024-06-20T12:00:00+02:00"),
+        record(begin, "2024-07-01", 2, lastUpdateDateTime="2024-06-01T12:00:00+02:00"),
+    ]
+    tidy = client.capacities("2024-06", "2024-06", tidy=True)
+    assert tidy["value"].tolist() == [1] * 9 + [2] * 21
+    assert tidy["date"].is_unique
+
+
+def test_the_latest_record_wins_on_each_day(
+    client: EntsogClient, fake: FakeEntsog
+) -> None:
+    """This function checks that a newer record replaces a long one only on the gas days it holds."""
+    fake.tables["daily"] = [
+        record("2024-06-01", "2024-06-05", 1),
+        record("2024-06-02", "2024-06-04", 2, lastUpdateDateTime="2026-01-01T00:00Z"),
+        # An exemption has no value: kept by default, not in the tidy shape.
+        record("2024-06-05", "2024-06-08", None),
+    ]
+    tidy = client.capacities("2024-06-01", "2024-06-30", tidy=True)
+    assert tidy["value"].tolist() == [1, 2, 2, 1]
+    assert len(client.capacities("2024-06-07", "2024-06-07")) == 1

@@ -127,6 +127,10 @@ versions in `uv.lock` if it moved them past those.
   CET). `_series` sends one day more for hourly data and cuts rows outside
   the asked gas days. The `timezone` parameter is not sent (only `WET` works
   reliably; `UTC` is ignored).
+- Daily queries return every record in force on the asked days. Capacities hold
+  for up to decades and still say `periodType` `day`; `_to_tidy` repeats them
+  for each asked gas day, the default frame keeps one row per record. The
+  parameter `periodize=1` would make ENTSOG send every day of the whole period.
 - Not every operator starts its gas day at 06:00: Romania and Finland are at
   05:00 in winter 2021-22 and on single clock-change days, France at 07:00 or
   08:00, and a few records start at midnight. `_gas_day` keeps the date written

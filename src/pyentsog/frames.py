@@ -254,30 +254,88 @@ def _data_frame(
     return frame.sort_values(order, kind="stable").reset_index(drop=True)
 
 
-def _to_tidy(frame: pd.DataFrame, spec: Dataset, period_type: str) -> pd.DataFrame:
+def _last_gas_day(frame: pd.DataFrame) -> pd.Series[Any]:
+    """
+    This function returns the last gas day each record holds.
+
+    Capacities hold for weeks, months or years: from ``gas_day`` to the day
+    before the one written in ``period_to``. An end in the evening counts for
+    its own day. Every other record holds for its ``gas_day`` alone.
+
+    Args:
+        frame (pd.DataFrame): Rows from :func:`_data_frame`.
+
+    Returns:
+        pd.Series[Any]: The gas days, ``datetime64[ns]`` at midnight.
+    """
+    several = frame["period_to"] - frame["period_from"] > _ONE_DAY
+    # Back to the clock the API writes: an end before noon (06:00 as a rule,
+    # midnight at some operators) closes the gas day before.
+    end = frame["period_to"].dt.tz_convert("CET").dt.tz_localize(None)
+    last = (end - pd.Timedelta(hours=12)).dt.normalize()
+    return last.where(several, frame["gas_day"]).astype("datetime64[ns]")
+
+
+def _on_each_gas_day(
+    frame: pd.DataFrame, first: pd.Timestamp, last: pd.Timestamp
+) -> pd.DataFrame:
+    """
+    This function repeats records that hold for several gas days, once per day asked for.
+
+    Args:
+        frame (pd.DataFrame): Rows from :func:`_data_frame` that hold on some
+            day from ``first`` to ``last``, with a unique index.
+        first (pd.Timestamp): The first gas day asked for.
+        last (pd.Timestamp): The last gas day asked for.
+
+    Returns:
+        pd.DataFrame: The rows, with ``gas_day`` the day each stands for.
+    """
+    begin = frame["gas_day"].clip(lower=first)
+    days = (_last_gas_day(frame).clip(upper=last) - begin).dt.days + 1
+    # A record without a readable period has no gas day and stays one row.
+    each = frame.assign(gas_day=begin)
+    each = each.loc[each.index.repeat(days.fillna(1).astype("int64"))]
+    offset = pd.to_timedelta(each.groupby(level=0).cumcount(), unit="D")
+    return each.assign(gas_day=each["gas_day"] + offset).reset_index(drop=True)
+
+
+def _to_tidy(
+    frame: pd.DataFrame,
+    spec: Dataset,
+    period_type: str,
+    first: pd.Timestamp,
+    last: pd.Timestamp,
+) -> pd.DataFrame:
     """
     This function reshapes typed rows to the tidy long shape.
 
     ``date`` is the gas day for daily data and the hour's start in UTC
-    (timezone-naive) for hourly data. Rows without a value (exemptions and
-    the platform's stray one-hour records) are dropped; if a key still
-    repeats, the most recently updated row wins.
+    (timezone-naive) for hourly data. A daily record that holds for longer,
+    such as a capacity, gives one row per gas day asked for. Rows without a
+    value (exemptions and the platform's stray one-hour records) are dropped;
+    if a key still repeats, the most recently updated row wins.
 
     Args:
         frame (pd.DataFrame): Rows from :func:`_data_frame`.
         spec (Dataset): Their dataset.
         period_type (str): ``day`` or ``hour``.
+        first (pd.Timestamp): The first gas day asked for.
+        last (pd.Timestamp): The last gas day asked for.
 
     Returns:
         pd.DataFrame: ``date``, the dataset's dims, ``value``, ``unit``.
     """
-    data = frame.dropna(subset=["value"])
-    date = (
-        data["period_from"].dt.tz_convert("UTC").dt.tz_localize(None)
-        if period_type == "hour"
-        else data["gas_day"]
-    )
-    data = data.assign(date=date)
+    # Only what is needed here, as repeated rows add up.
+    needed = ("gas_day", "period_from", "period_to", "last_update_date_time")
+    columns = [c for c in needed if c in frame.columns]
+    data = frame[[*columns, *spec.dims, "value", "unit"]].dropna(subset=["value"])
+    if period_type == "hour":
+        hours = data["period_from"].dt.tz_convert("UTC").dt.tz_localize(None)
+        data = data.assign(date=hours)
+    else:
+        data = _on_each_gas_day(data, first, last)
+        data = data.assign(date=data["gas_day"])
     if "last_update_date_time" in data.columns:
         data = data.sort_values("last_update_date_time", kind="stable")
     data = data.drop_duplicates(subset=["date", *spec.keys], keep="last")

@@ -172,6 +172,13 @@ ENTSOG stops any query after 60 seconds and recommends `point_directions`
 (`ES-TSO-0006ITP-00304exit`: operator, point and direction) over a bare
 point key.
 
+Capacities come as records that hold for days, months or years. The default
+frame keeps one row per record, which holds from `gas_day` up to `period_to`; a
+capacity already in force on `start` has an earlier `gas_day`. `tidy=True` gives
+one row for every gas day from `start` to `end`, which is what you want for a
+daily series. Capacities are published ahead: give an `end` in the future to get
+those.
+
 ### Zone data
 
 `aggregated_data(start, end, zones, countries, operators, direction, adjacent_systems, indicators)`
@@ -248,7 +255,8 @@ by these wrappers:
 | `value` | float; records without a value are dropped |
 | `unit` | `kWh/d`, `kWh/h`, `kWh/Nm3`, ... |
 
-Rows are sorted by the dimensions, then `date`. The default output keeps every
+Rows are sorted by the dimensions, then `date`. A record that holds for several
+gas days, such as a capacity, gives a row for each. The default output keeps every
 field of the API, in snake_case, typed, including records without a value
 (exemptions, and stray one-hour records the platform files among daily
 data).
@@ -272,6 +280,10 @@ changed. It returns only the new/revised rows. The update is wrapkit's
 file with other columns raises `wrapkit.incremental.SchemaChangeError`.
 `new_observations(existing, dataset, ...)` returns that delta for a DataFrame
 or CSV path without writing anything.
+
+A file with capacities written by version 0.3.0 or earlier holds each value on
+the first gas day of its period only. It raises the same error, and the message
+gives the `lookback_days` that completes it.
 
 Selections can grow. A value of `indicators`, `point_directions`, `points`,
 `zones`, `operators`, `direction` or `adjacent_systems` that the file does not

@@ -35,6 +35,25 @@ and this project adheres to [Semantic Versioning](https://semver.org).
     `period_from`. Once the data are gone, a tidy file can still be corrected by
     moving those rows one day forward; only the value of 30 October 2021 itself
     (and of 29 October 2022 and 28 October 2023) cannot be recovered from it.
+- Capacities were missing on most gas days, in every version so far. ENTSOG
+  publishes them as records that hold for days, months or years, and the client
+  kept each on the first gas day of its period only: a capacity already in force
+  on `start` was left out altogether, and in the tidy shape the others stood on
+  one day, without a sign that they went on. For the French entry at VIP Pirineos
+  (`FR-TSO-0002ITP-00304entry`) in 2024 the tidy shape had `Firm Technical` on 3
+  of 366 gas days, and `Interruptible Booked` on none. Now
+  - the tidy shape has one row per gas day asked for, for every record that holds
+    on it, and so do `update_csv` and `new_observations`;
+  - the default shape keeps one row per record, and now has the records that were
+    already in force on `start` too. Their `gas_day` is the first day of the
+    period, so it lies before `start`; `period_to` says how long they hold. The
+    command line prints `period_to` as well.
+
+  **Fetch every stored extract with capacities again**, from its first day.
+  `update_csv` does not mix the two forms: a file whose capacities stand on
+  their first gas day only raises `wrapkit.incremental.SchemaChangeError` and is
+  left as it was, and the message gives the `lookback_days` that completes it.
+  Capacities that began before the file's first day are then added as well.
 
 ## [0.3.0] - 2026-12-24
 
