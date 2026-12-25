@@ -62,6 +62,7 @@ Command line:
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import re  # For endpoint names and HTML error pages
+import warnings  # For telling the user about archived gas days
 from collections.abc import Iterator  # For filters given as iterators
 from pathlib import Path  # For the output paths
 from typing import (
@@ -104,6 +105,7 @@ from pyentsog.incremental import (
     _held,  # For the filter values an extract holds
     _late_filters,  # For asking for late series alone
     _late_series,  # For stored series that end before the look-back window
+    _names,  # For naming series in a warning
     _quiet,  # For late series without newer rows
     _refuse_first_days,  # For files that hold capacities on their first day only
     _some,  # For naming a few series in the log
@@ -126,6 +128,7 @@ from pyentsog.parsing import (
     _direction,  # For validating a flow direction
     _filter,  # For refusing empty filters
     _frame,  # For building frames from rows
+    _is_archived,  # For spotting gas days the platform has archived
     _is_many,  # For telling several filter values from one
     _is_no_data,  # For spotting no-data answers
     _iso_day,  # For the API's date format
@@ -252,6 +255,10 @@ def _error_text(resp: requests.Response) -> str:
     return str(body)[:200]
 
 
+class _ArchivedError(RuntimeError):
+    """This class is the error for a request that starts before the gas days ENTSOG still serves."""
+
+
 # --------------------------------------------------------------------------- #
 # Client
 # --------------------------------------------------------------------------- #
@@ -363,7 +370,8 @@ class EntsogClient(BaseClient):
             label (str): The endpoint.
 
         Raises:
-            RuntimeError: If the API answers with an HTTP error.
+            _ArchivedError: If the gas days asked for are archived.
+            RuntimeError: If the API answers with another HTTP error.
         """
         if resp.status_code < 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
             return
@@ -376,6 +384,9 @@ class EntsogClient(BaseClient):
         msg = f"ENTSOG API error (HTTP {resp.status_code}) for {label}: {_error_text(resp)}"
         if resp.status_code == 500:  # ruff: ignore[magic-value-comparison] - the "query too heavy" page
             msg += " (narrow the query: point directions, a shorter range, fewer indicators)"
+        if _is_archived(body):
+            msg += " (ENTSOG no longer serves these gas days: give a later start)"
+            raise _ArchivedError(msg)
         raise RuntimeError(msg)
 
     def _request(
@@ -1360,9 +1371,15 @@ class EntsogClient(BaseClient):
         spec: Dataset,
         stored: pd.DataFrame,
         options: Mapping[str, Any],
+        series: str | None = None,
     ) -> pd.DataFrame:
         """
         This method fetches the tidy rows an update compares with a stored file.
+
+        ENTSOG archives gas days older than about five years and refuses a
+        request that starts among them. With ``series`` the months refused are
+        left out and a ``UserWarning`` says so; without it (a ``start`` the
+        user gave) the error stands.
 
         A file that holds capacities on the first day of their period only, as
         versions up to 0.3.0 wrote them, is refused (see
@@ -1374,13 +1391,35 @@ class EntsogClient(BaseClient):
             stored (pd.DataFrame): Its rows, read as text.
             options (Mapping[str, Any]): Arguments of the dataset's method,
                 with ``start``.
+            series (str | None): What is fetched, for the warning.
 
         Returns:
             pd.DataFrame: The tidy rows.
+
+        Raises:
+            _ArchivedError: If every month is archived, or the first one when
+                ``series`` is not given.
         """
-        first, last = _days(options["start"], options.get("end"))
-        records = self._fetch(spec.key, {**options, "tidy": False})
-        _refuse_first_days(path, stored, records, spec, first)
+        asked, last = _days(options["start"], options.get("end"))
+        first = asked
+        while True:
+            whole = {**options, "start": _iso_day(first), "tidy": False}
+            try:
+                records = self._fetch(spec.key, whole)
+                break
+            except _ArchivedError:
+                first += pd.offsets.MonthBegin(1)
+                if series is None or first > last:
+                    raise
+        if first > asked:
+            until = first - pd.Timedelta(days=1)
+            msg = (
+                f"ENTSOG no longer serves the gas days from {asked.date()} to "
+                f"{until.date()}, so {path} gets no rows for them ({series})."
+            )
+            inside = str(Path(__file__).parent)
+            warnings.warn(msg, UserWarning, skip_file_prefixes=(inside,))
+        _refuse_first_days(path, stored, records, spec, asked)
         period_type = options.get("period_type", "day")
         return _to_tidy(records, spec, period_type, first, last)
 
@@ -1444,7 +1483,11 @@ class EntsogClient(BaseClient):
             )
             narrowed = _late_filters(batch, spec, asked)
             found = self._fetch_for(
-                path, spec, stored, {**options, **narrowed, "start": since}
+                path,
+                spec,
+                stored,
+                {**options, **narrowed, "start": since},
+                _some(_names(batch, spec.keys)),
             )
             if quiet := _quiet(batch, found, spec.keys):
                 _log.info(
@@ -1503,7 +1546,11 @@ class EntsogClient(BaseClient):
                 origin,
             )
             history = self._fetch_for(
-                path, spec, stored, {**options, **narrowed, "start": origin}
+                path,
+                spec,
+                stored,
+                {**options, **narrowed, "start": origin},
+                f"{name} {names}",
             )
             got = _held(history, spec)[name]
             if absent := [v for v in values if v.casefold() not in got]:
@@ -1519,7 +1566,11 @@ class EntsogClient(BaseClient):
             frames.append(history)
         if rest is not None:
             recent = self._fetch_for(
-                path, spec, stored, {**options, **rest, "start": str(start.date())}
+                path,
+                spec,
+                stored,
+                {**options, **rest, "start": str(start.date())},
+                "the look-back window",
             )
             _warn_new_series(
                 path, stored, recent, spec.keys, first=first, start=start, last=last
@@ -1555,7 +1606,8 @@ class EntsogClient(BaseClient):
         ``zones``, ``operators``, ``direction`` or ``adjacent_systems`` that
         the file does not hold yet is fetched from the file's first date. One
         without any data is asked for again, over that whole range, on every
-        run; a log warning says so. When another change of the filters brings
+        run; a log warning says so. Gas days that ENTSOG has archived since
+        are left out, with a ``UserWarning``. When another change of the filters brings
         in series the file does not hold (``countries``, a filter left out),
         only their rows of the look-back window are fetched and a
         ``UserWarning`` says how to add the earlier ones.

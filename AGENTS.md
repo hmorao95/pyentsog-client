@@ -141,6 +141,9 @@ versions in `uv.lock` if it moved them past those.
   concurrency). 500 is not in the retry statuses on purpose.
 - Parameter values are case-sensitive (`Firm Booked` works, `Firm booked`
   does not); `_indicator` fixes the case of known indicators.
+- Gas days older than about five years are archived: a request that starts among
+  them gets a 404 with "archived on a rolling basis" (`_ArchivedError`). 1
+  January 2021 was still served on 25 December 2026; the exact rule is unknown.
 - Unknown endpoints answer 400 JSON (`title`, `detail`); unknown parameters
   are treated as filters on a missing field and return nothing.
 

@@ -208,6 +208,10 @@ A daily record is dated by the day the operator wrote, also when its gas day
 starts at another hour: Romania and Finland report 05:00 for part of the data,
 France 07:00 or 08:00.
 
+ENTSOG archives old gas days and serves about the last five years: 1 January
+2021 was still there on 25 December 2026, January 2015 was not. An earlier
+`start` is an error (HTTP 404) that says so.
+
 The default frames carry `gas_day` (a date) plus `period_from` and
 `period_to` as UTC timestamps. In the tidy shape `date` is the gas day for
 daily data and the hour's start in UTC (timezone-naive) for hourly data.
@@ -306,6 +310,10 @@ turn up in the window, it is read again from its last date, so it has no gap. To
 ask for it anyway, run `update_csv` once with a `start` before its last date (on
 the command line, with a larger `--lookback-days`). Do the same for a gap that
 is already in the middle of a stored series, which cannot be seen.
+
+Gas days that ENTSOG has archived stay in a stored file, but cannot be fetched
+for a series added later. The update takes what is still served and a
+`UserWarning` names the gas days left out.
 
 ```python
 client.update_csv("spain.csv", "aggregated", zones="ES", start="2020")

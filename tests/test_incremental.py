@@ -10,9 +10,11 @@ import pytest  # For fixtures, expected errors and warnings
 from wrapkit.incremental import SchemaChangeError  # For a file of another dataset
 
 from fakes import (
+    ArchiveSession,  # For a service that has archived the first gas days
     FakeEntsog,  # For the fake service
     fixture_rows,  # For the rows of a fixture
     record,  # For made-up daily records
+    session_client,  # For a client on that service
 )
 from pyentsog import EntsogClient  # For the client type hints
 
@@ -421,3 +423,120 @@ def test_first_days_only_completed_from_the_start(
     """This function checks that a start at the file's first day completes a file of version 0.3.0."""
     client.update_csv(first_days, "operational", start="2024", **CAPACITY)
     assert counts(first_days, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 1}
+
+
+# --------------------------------------------------------------------------- #
+# Gas days that ENTSOG has archived
+# --------------------------------------------------------------------------- #
+def test_added_point_in_a_file_older_than_the_service(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that an added point gets the gas days still served, and the stored one stays current."""
+    path = tmp_path / "flows.csv"
+    args: dict[str, Any] = {"indicators": "Physical Flow", "end": "2024-12-20"}
+    client.update_csv(path, "operational", start="2024", point_directions=[ONE], **args)
+    monkeypatch.undo()
+    later = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.warns(UserWarning, match="no longer serves") as caught:
+        later.update_csv(path, "operational", point_directions=[ONE, TWO], **FLOW)
+    assert len(caught) == 1
+    text = str(caught[0].message)
+    assert "from 2024-01-01 to 2024-03-31" in text
+    assert "ITP-90002" in text
+    assert Path(caught[0].filename).name == "test_incremental.py"
+    assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 275}
+
+
+def test_value_without_data_in_a_file_older_than_the_service(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that an indicator without data does not stop the updates of an old file."""
+    path = tmp_path / "flows.csv"
+    args: dict[str, Any] = {
+        "indicators": ["Physical Flow", "Allocation"],
+        "point_directions": [ONE],
+    }
+    client.update_csv(path, "operational", start="2024", end="2024-12-20", **args)
+    monkeypatch.undo()
+    later = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.warns(UserWarning, match="indicators Allocation"):
+        later.update_csv(path, "operational", end="2024-12-31", **args)
+    assert counts(path, "indicator") == {"Physical Flow": YEAR}
+
+
+def test_late_point_in_a_file_older_than_the_service(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that a point reported again after its last gas days were archived is caught up from there."""
+    path = tmp_path / "flows.csv"
+    full = fake.tables["daily"]
+    until(fake, "daily", "pointKey", {"ITP-90002": "2024-02-29"})
+    client.update_csv(path, "operational", start="2024", **FLOW)
+    fake.tables["daily"] = full
+    monkeypatch.undo()
+    later = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.warns(UserWarning, match="from 2024-02-29 to 2024-03-31"):
+        later.update_csv(path, "operational", **FLOW)
+    assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 60 + 275}
+
+
+def test_archived_start(fake: FakeEntsog, tmp_path: Path) -> None:
+    """This function checks that a start the service no longer has is an error that says to give a later one."""
+    client = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.raises(RuntimeError, match=r"archived.*give a later start"):
+        client.physical_flows("2024", "2024", ONE)
+    path = tmp_path / "flows.csv"
+    client.update_csv(path, "operational", start="2024-04", **FLOW)
+    written = path.read_bytes()
+    with pytest.raises(RuntimeError, match="give a later start"):
+        client.update_csv(path, "operational", start="2024", **FLOW)
+    # Nothing at all is left of the window: there is nothing to go on with.
+    client = session_client(ArchiveSession(fake, "2025-01-01"))
+    with pytest.raises(RuntimeError, match="give a later start"):
+        client.update_csv(path, "operational", **FLOW)
+    assert path.read_bytes() == written
+
+
+# --------------------------------------------------------------------------- #
+# Capacities published ahead
+# --------------------------------------------------------------------------- #
+def test_future_end_keeps_the_present_fresh(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that the look-back counts from today when the file reaches into the future."""
+    today = pd.Timestamp.today().normalize()
+
+    def day(offset: int) -> str:
+        return f"{today + pd.Timedelta(days=offset):%Y-%m-%d}"
+
+    def serve(flow: int, capacity: int) -> None:
+        fake.tables["daily"] = [
+            *(
+                record(day(n), day(n + 1), flow, indicator="Physical Flow")
+                for n in range(-60, -2)
+            ),
+            booked(day(-60), day(20), 5),
+            booked(day(20), day(40), capacity),
+            booked(day(40), day(400), 5),
+        ]
+
+    path = tmp_path / "point.csv"
+    args: dict[str, Any] = {"indicators": ["Physical Flow", "Firm Booked"]}
+    serve(100, 6)
+    client.update_csv(path, "operational", start=day(-60), end=day(300), **args)
+    serve(101, 7)
+    client.update_csv(path, "operational", end=day(300), **args)
+    assert counts(path, "value") == {"5.0": 361 - 20, "101.0": 58, "7.0": 20}
+    # An update without an end, up to today, works on such a file too.
+    serve(102, 8)
+    client.update_csv(path, "operational", **args)
+    assert counts(path, "value") == {"5.0": 361 - 20, "102.0": 58, "7.0": 20}

@@ -35,6 +35,9 @@ if TYPE_CHECKING:
 # The body of the 404 answer to a query that matches nothing.
 _NO_DATA = "no result found"
 
+# Part of the 404 answer to a request for gas days the platform has archived.
+_ARCHIVED = "archived on a rolling basis"
+
 
 # --------------------------------------------------------------------------- #
 # Small helpers
@@ -289,6 +292,20 @@ def _is_no_data(body: object) -> bool:
         bool: ``True`` for ``{"message": "No result found"}``.
     """
     return isinstance(body, dict) and _NO_DATA in str(body.get("message", "")).lower()
+
+
+def _is_archived(body: object) -> bool:
+    """
+    This function tells whether an answer says that the gas days asked for are archived.
+
+    Args:
+        body (object): The decoded JSON.
+
+    Returns:
+        bool: ``True`` for ``{"message": "Data on the TP is archived on a
+        rolling basis. ..."}``.
+    """
+    return isinstance(body, dict) and _ARCHIVED in str(body.get("message", "")).lower()
 
 
 def _records(payload: Mapping[str, Any], endpoint: str) -> list[dict[str, Any]]:
