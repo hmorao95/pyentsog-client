@@ -104,6 +104,19 @@ def _stored_rows(path: Path, spec: Dataset) -> pd.DataFrame | None:
     return stored
 
 
+def _newest(dates: pd.Series[Any]) -> pd.Timestamp:
+    """
+    This function returns the day the look-back window counts from.
+
+    Args:
+        dates (pd.Series[Any]): The stored dates.
+
+    Returns:
+        pd.Timestamp: The last stored date, or today if that is earlier.
+    """
+    return min(dates.max().normalize(), pd.Timestamp.today().normalize())
+
+
 def _filter_values(frame: pd.DataFrame, spec: Dataset) -> dict[str, pd.Series[Any]]:
     """
     This function returns, row by row, the value each filter has in a tidy extract.
@@ -373,7 +386,7 @@ def _refuse_first_days(
         if on < last and (on, name) in held and (on + day, name) not in held
     }
     if old:
-        back = (last - first).days
+        back = max((_newest(dates) - first).days, 0)
         msg = (
             f"{path} holds {_some([*old])} on the first gas day only, as versions up "
             "to 0.3.0 wrote a value that holds for longer. It was left as it was, "

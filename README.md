@@ -275,8 +275,8 @@ point- and zone-data methods returns a `polars.DataFrame`, with or without
 
 `update_csv(path, dataset, ...)` keeps a tidy CSV of `operational` or
 `aggregated` data. The first run writes the full extract from `start`; later
-runs re-fetch from `lookback_days` (90 by default) before the last stored date,
-since operators revise provisional values, upsert on `date` and the keys
+runs re-fetch from `lookback_days` (90 by default) before the last stored date
+(before today, if the file holds capacities published ahead), since operators revise provisional values, upsert on `date` and the keys
 (indicator, point, operator and direction; for zone data, zone, operator,
 direction and adjacent system), and leave the file untouched when nothing
 changed. It returns only the new/revised rows. The update is wrapkit's
@@ -301,7 +301,7 @@ stored and a `UserWarning` says how to add the earlier ones, by running
 with a larger `--lookback-days`). A `start` you give is used as it is.
 
 Late reports are caught up. The window counts from the last date in the whole
-file; a stored series that ends before it, such as a point whose operator
+file, or from today if that is earlier; a stored series that ends before it, such as a point whose operator
 reports months after the others, is read again from its own last date, in
 separate requests narrowed to the late series. This holds for a year: a series
 whose last row is more than 366 days before the window, such as a closed point,

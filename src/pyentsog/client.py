@@ -106,6 +106,7 @@ from pyentsog.incremental import (
     _late_filters,  # For asking for late series alone
     _late_series,  # For stored series that end before the look-back window
     _names,  # For naming series in a warning
+    _newest,  # For the date the look-back window counts from
     _quiet,  # For late series without newer rows
     _refuse_first_days,  # For files that hold capacities on their first day only
     _some,  # For naming a few series in the log
@@ -1514,9 +1515,9 @@ class EntsogClient(BaseClient):
 
         Filter values the file does not hold are fetched from its first stored
         date, one request range per filter that has any; the rest of the
-        selection from ``lookback_days`` before the last stored date, and the
-        series that end before that day from their own last date (see
-        :meth:`_fetch_late`).
+        selection from ``lookback_days`` before the last stored date (before
+        today, if the file reaches into the future), and the series that end
+        before that day from their own last date (see :meth:`_fetch_late`).
 
         Args:
             path (Path): The stored CSV.
@@ -1530,7 +1531,8 @@ class EntsogClient(BaseClient):
             pd.DataFrame: The tidy rows.
         """
         dates = pd.to_datetime(stored["date"].dropna(), format="ISO8601")
-        first, last = dates.min().normalize(), dates.max().normalize()
+        # Capacities are published ahead; what is revised lies around today.
+        first, last = dates.min().normalize(), _newest(dates)
         start = last - pd.Timedelta(days=lookback_days)
         origin = str(min(first, start).date())
         held = _held(stored, spec)
@@ -1594,8 +1596,9 @@ class EntsogClient(BaseClient):
 
         The CSV always holds the tidy shape. On the first run the full extract
         from ``start`` is written. Later runs re-fetch only from
-        ``lookback_days`` before the last stored date (operators revise
-        provisional data for weeks), then upsert on ``date`` and the dataset's
+        ``lookback_days`` before the last stored date, or before today if the
+        file reaches into the future (operators revise provisional data for
+        weeks, and capacities are published ahead), then upsert on ``date`` and the dataset's
         keys: new rows are appended and changed values overwrite stale ones;
         stored history is kept. The update is wrapkit's ``update_frame``, so
         the file has the same bytes on every run, and a stored file with other

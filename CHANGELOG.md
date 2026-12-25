@@ -63,6 +63,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `UserWarning` names them. A `start` you give yourself is still an error when
   ENTSOG has archived it, and the message now says to give a later one. No file
   has to be fetched again.
+- With an `end` in the future, which is how to get capacities published ahead,
+  `update_csv` counted its look-back window from the last day booked. Revised
+  flows and new bookings around today were not fetched again, and the next run
+  without an `end` failed with "start is after end". The window now counts from
+  today when the file reaches into the future. **Files updated with an `end` in
+  the future**: run `update_csv` once with a `start` at the oldest date that may
+  have changed.
 
 ## [0.3.0] - 2026-12-24
 
