@@ -290,8 +290,13 @@ or CSV path without writing anything.
 
 A file with capacities written by version 0.3.0 or earlier holds each value on
 the first gas day of its period only. It raises the same error, and the message
-gives the `lookback_days` that completes it. When ENTSOG has archived the file's
+gives the `lookback_days` that completes it, from the first row in the file; a
+larger one reaches back to an earlier `start`. When ENTSOG has archived the file's
 first gas days it cannot be completed: write a new extract to another file.
+
+An update overwrites and adds rows but never deletes one. A value that ENTSOG
+withdraws without a replacement, such as a booking that is cut short, stays in the
+file. To drop such rows, write a new extract to another file.
 
 Selections can grow. A value of `indicators`, `point_directions`, `points`,
 `zones`, `operators`, `direction` or `adjacent_systems` that the file does not
@@ -305,15 +310,16 @@ stored and a `UserWarning` says how to add the earlier ones, by running
 with a larger `--lookback-days`). A `start` you give is used as it is.
 
 Late reports are caught up. The window counts from the last date in the whole
-file, or from today if that is earlier; a stored series that ends before it, such as a point whose operator
-reports months after the others, is read again from its own last date, in
-separate requests narrowed to the late series. This holds for a year: a series
-whose last row is more than 366 days before the window, such as a closed point,
-counts as ended and is not asked for, and the log names it. If new rows of it
-turn up in the window, it is read again from its last date, so it has no gap. To
-ask for it anyway, run `update_csv` once with a `start` before its last date (on
-the command line, with a larger `--lookback-days`). Do the same for a gap that
-is already in the middle of a stored series, which cannot be seen.
+file, or from today if that is earlier; a stored series that ends before it,
+such as a point whose operator reports months after the others, is read again
+from its own last date, in separate requests narrowed to the late series. This
+holds for a year: a series whose last row is more than 366 days before the
+window, such as a closed point, counts as ended and is not asked for, and the
+log names it. If new rows of it turn up in the window, it is read again from its
+last date, so it has no gap. To ask for it anyway, run `update_csv` once with a
+`start` before its last date (on the command line, with a larger
+`--lookback-days`). Do the same for a gap that is already in the middle of a
+stored series, which cannot be seen.
 
 Gas days that ENTSOG has archived stay in a stored file, but cannot be fetched
 for a series added later. The update takes what is still served and a

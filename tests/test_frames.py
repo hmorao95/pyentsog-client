@@ -4,6 +4,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 from itertools import pairwise  # For the start and the end of each gas day
 from pathlib import Path  # For the stored CSV
+from typing import Any  # For loose arguments
 
 import pandas as pd  # For the expected date
 import polars as pl  # For checking the polars result
@@ -182,6 +183,44 @@ def test_update_repairs_shifted_days(
     assert stored["value"].tolist() == right["value"].tolist()
 
 
+def test_shifted_rows_deleted_before_the_update(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks the changelog's way to correct a file dated by version 0.3.0, for a series with a gap."""
+    times = starts("RO")
+    # The operator reported nothing for 10 and 11 January 2022.
+    gap = [WINTER.get_loc("2022-01-10"), WINTER.get_loc("2022-01-11")]
+    fake.tables["daily"] = [
+        record(
+            first,
+            end,
+            None if number in gap else number,
+            indicator="Physical Flow",
+            operatorKey="RO-TSO-0001",
+        )
+        for number, (first, end) in enumerate(pairwise(times))
+    ]
+    args: dict[str, Any] = {"operators": "RO-TSO-0001", "end": "2022-04-05"}
+    right = client.physical_flows("2021-10-25", tidy=True, **args)
+    shifted = [
+        (time - pd.Timedelta(hours=6)).normalize()
+        for number, time in enumerate(times[:-1])
+        if number not in gap
+    ]
+    old = right.assign(date=shifted).drop_duplicates("date", keep="last")
+    # The value of 12 January, on a day without a report.
+    assert pd.Timestamp("2022-01-11") in old["date"].tolist()
+    path = tmp_path / "flows.csv"
+    kept = old[~old["date"].between("2021-10-30", "2022-03-26")]
+    kept.to_csv(path, index=False)
+    client.update_csv(
+        path, "operational", indicators="Physical Flow", start="2021-10-30", **args
+    )
+    stored = pd.read_csv(path, parse_dates=["date"])
+    assert stored["date"].tolist() == right["date"].tolist()
+    assert stored["value"].tolist() == right["value"].tolist()
+
+
 # --------------------------------------------------------------------------- #
 # Records that hold for several gas days
 # --------------------------------------------------------------------------- #
@@ -250,6 +289,14 @@ def test_periods_meet_without_gap_or_overlap(
     tidy = client.capacities("2024-06", "2024-06", tidy=True)
     assert tidy["value"].tolist() == [1] * 9 + [2] * 21
     assert tidy["date"].is_unique
+
+
+def test_record_without_a_real_end(client: EntsogClient, fake: FakeEntsog) -> None:
+    """This function checks that a record that ends in the year 9999 holds on every gas day asked for."""
+    fake.tables["daily"] = [record("2024-06-01", "9999-12-31", 1)]
+    tidy = client.capacities("2024-06-10", "2024-06-12", tidy=True)
+    assert tidy["date"].dt.day.tolist() == [10, 11, 12]
+    assert client.capacities("2024-06-10", "2024-06-12")["period_to"].notna().all()
 
 
 def test_the_latest_record_wins_on_each_day(

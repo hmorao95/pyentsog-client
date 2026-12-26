@@ -14,17 +14,39 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   (`RO-TSO-0001`) on the gas days 31 October 2021 to 26 March 2022, 30 October
   2022 and 29 October 2023, in point and zone data, and Finnish zone data and
   calorific values (seen on 15 December 2021; how long it lasted is not known).
+  For Romania, 11 November 2022 to 19 October 2023 and the days after 5 November
+  2024 were not looked at.
   In the tidy shape 30 October 2021 held the value of 31 October, every day after
   it the value of the next day, and 26 March 2022 was missing; a single day asked
-  for alone came back empty. Daily data now carry the day the operator wrote.
+  for alone came back empty. Daily data now carry the day the operator wrote. In
+  the default shape this also moves the records without a value (exemptions) that
+  some other operators start between 03:00 and 05:00.
 
   **Fetch the affected data again before 31 December 2026.** ENTSOG removes data
   older than about five years, and the autumn of 2021 may go at the turn of the
   year:
 
-  - A tidy CSV: run `update_csv` once with this version and `start="2021-10-30"`
-    (on the command line, with a `--lookback-days` that reaches back to that
-    day). It overwrites the shifted days and adds the missing one.
+  - A tidy CSV: delete the shifted rows first, then fetch them again with this
+    version. An update alone is not enough: it overwrites and adds rows but
+    deletes none, so where a series begins in that winter or has a gap in it, a
+    shifted row would stay beside the right ones, one day early. Keep a copy of
+    the file until the update has worked.
+
+    ```python
+    rows = pd.read_csv("flows.csv", dtype=str, keep_default_na=False)
+    shifted = rows["operator_key"].eq("RO-TSO-0001") & (
+        rows["date"].between("2021-10-30", "2022-03-26")
+        | rows["date"].isin(["2022-10-29", "2023-10-28"])
+    )
+    rows[~shifted].to_csv("flows.csv", index=False)
+    # Then the file's usual update, once with this start:
+    client.update_csv("flows.csv", "operational", ..., start="2021-10-30")
+    ```
+
+    On the command line, give a `--lookback-days` that reaches back to that day
+    instead of the start. For the Finnish operator (`FI-TSO-0003`) delete and
+    fetch all rows from 1 January 2021 on, the earliest gas day that ENTSOG was
+    still seen to serve on 25 December 2026.
   - Any other tidy extract: fetch it again.
   - An extract in the default shape: no new request is needed. Its
     **`period_from` column is right in 0.3.0 as well**: the date in it is the gas
@@ -52,10 +74,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   **Fetch every stored extract with capacities again**, from its first day.
   `update_csv` does not mix the two forms: a file whose capacities stand on
   their first gas day only raises `wrapkit.incremental.SchemaChangeError` and is
-  left as it was, and the message gives the `lookback_days` that completes it.
-  Capacities that began before the file's first day are then added as well. A
-  file whose first gas days ENTSOG has archived cannot be completed: write a new
-  extract to another file.
+  left as it was, and the message gives the `lookback_days` that completes it,
+  counted from the first row in the file. A capacity already in force on the
+  `start` of the first run left no row on that day, so if that `start` was
+  earlier than the first row, give a larger `lookback_days` that reaches back to
+  it. The file has to be completed in one run, up to its last gas day: an `end`
+  before that raises the same error. A file whose first gas days ENTSOG has
+  archived cannot be completed: write a new extract to another file.
 - `update_csv` failed for good on a file that begins before the gas days ENTSOG
   still serves (about the last five years), as soon as it was asked for a value
   the file does not hold: a point or indicator added to the selection, one that
