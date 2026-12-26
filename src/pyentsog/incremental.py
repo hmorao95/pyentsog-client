@@ -343,6 +343,32 @@ def _quiet(late: pd.DataFrame, found: pd.DataFrame, keys: Sequence[str]) -> list
     ]
 
 
+def _refuse_other_period(path: Path, stored: pd.DataFrame, period_type: str) -> None:
+    """
+    This function stops an update that would mix hours and gas days in one file.
+
+    Both have the same columns, and a gas day is stored as midnight, which is
+    also the start of an hour: a day's total would replace that hour.
+
+    Args:
+        path (Path): The stored CSV.
+        stored (pd.DataFrame): Its rows, read as text.
+        period_type (str): The period type asked for.
+
+    Raises:
+        SchemaChangeError: If the file holds the other period type.
+    """
+    dates = pd.to_datetime(stored["date"].dropna(), format="ISO8601")
+    held = "hour" if (dates != dates.dt.normalize()).any() else "day"
+    if period_type in {"day", "hour"} and period_type != held:
+        msg = (
+            f"{path} holds period_type='{held}' and this update asks for "
+            f"'{period_type}'. It was left as it was: give period_type='{held}' "
+            f"(on the command line, --period-type {held}), or write to another file."
+        )
+        raise SchemaChangeError(msg)
+
+
 def _refuse_first_days(
     path: Path,
     stored: pd.DataFrame,

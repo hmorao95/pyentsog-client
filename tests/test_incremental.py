@@ -540,3 +540,51 @@ def test_future_end_keeps_the_present_fresh(
     serve(102, 8)
     client.update_csv(path, "operational", **args)
     assert counts(path, "value") == {"5.0": 361 - 20, "102.0": 58, "7.0": 20}
+
+
+# --------------------------------------------------------------------------- #
+# Hourly and daily files
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("stored", "asked"),
+    [
+        ({"period_type": "hour"}, {}),
+        ({"period_type": "hour"}, {"period_type": "day", "start": "2024-01-02"}),
+        ({}, {"period_type": "hour"}),
+    ],
+)
+def test_file_of_the_other_period_type(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    stored: dict[str, Any],
+    asked: dict[str, Any],
+) -> None:
+    """This function checks that hours and days are not mixed in one file, before any request."""
+    path = tmp_path / "flows.csv"
+    hours = pd.date_range("2024-01-01 06:00", periods=72, freq="h", tz="CET")
+    fake.tables["hourly"] = [
+        {
+            **fake.tables["daily"][0],
+            "id": str(hour),
+            "periodType": "hour",
+            "periodFrom": hour.isoformat(),
+            "periodTo": (hour + pd.Timedelta(hours=1)).isoformat(),
+            "unit": "kWh/h",
+        }
+        for hour in hours
+    ]
+    args: dict[str, Any] = {
+        "indicators": "Physical Flow",
+        "point_directions": ONE,
+        "end": "2024-01-03",
+    }
+    client.update_csv(path, "operational", start="2024", **args, **stored)
+    written = path.read_bytes()
+    fake.calls.clear()
+    kind = stored.get("period_type", "day")
+    with pytest.raises(SchemaChangeError, match=f"period_type='{kind}'"):
+        client.update_csv(path, "operational", **args, **asked)
+    assert not fake.calls
+    assert path.read_bytes() == written
+    assert client.update_csv(path, "operational", **args, **stored).empty

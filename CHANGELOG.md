@@ -70,6 +70,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   today when the file reaches into the future. **Files updated with an `end` in
   the future**: run `update_csv` once with a `start` at the oldest date that may
   have changed.
+- An hourly CSV updated without `period_type` (the default is `"day"`) took in
+  daily totals, and the total of a gas day replaced the hour that starts at
+  midnight UTC; a daily file updated with `period_type="hour"` was mixed in the
+  same way. Such an update now raises `wrapkit.incremental.SchemaChangeError`
+  before any request, as this changelog wrongly said of 0.3.0. **Check the `unit`
+  column of files kept with `update_csv`**: one with both `kWh/h` and `kWh/d` is
+  mixed (for calorific values, look for rows at midnight that do not fit), and
+  has to be deleted and fetched again.
 
 ## [0.3.0] - 2026-12-24
 

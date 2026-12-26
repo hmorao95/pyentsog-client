@@ -109,6 +109,7 @@ from pyentsog.incremental import (
     _newest,  # For the date the look-back window counts from
     _quiet,  # For late series without newer rows
     _refuse_first_days,  # For files that hold capacities on their first day only
+    _refuse_other_period,  # For files of the other period type
     _some,  # For naming a few series in the log
     _split_added,  # For telling added filter values from stored ones
     _split_ended,  # For leaving out series that ended long ago
@@ -1655,10 +1656,12 @@ class EntsogClient(BaseClient):
                 msg = f"{path} does not exist yet: give a start date for the first run."
                 raise ValueError(msg)
             fresh = self._fetch(spec.key, options)
-        elif "start" in options:
-            fresh = self._fetch_for(path, spec, stored, options)
         else:
-            fresh = self._fetch_update(path, spec, stored, options, lookback_days)
+            _refuse_other_period(path, stored, str(options.get("period_type", "day")))
+            if "start" in options:
+                fresh = self._fetch_for(path, spec, stored, options)
+            else:
+                fresh = self._fetch_update(path, spec, stored, options, lookback_days)
         # wrapkit's update_frame reads the stored rows, picks the new and
         # revised ones (``value`` or ``unit`` changed), upserts them and writes
         # the file with the same bytes on every run. The tidy shape sorts by
