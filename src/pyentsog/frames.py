@@ -281,7 +281,7 @@ def _last_gas_day(frame: pd.DataFrame) -> pd.Series[Any]:
     # Back to the clock the API writes: an end before noon (06:00 as a rule,
     # midnight at some operators) closes the gas day before.
     end = frame["period_to"].dt.tz_convert("CET").dt.tz_localize(None)
-    last = (end - pd.Timedelta(hours=12)).dt.normalize()
+    last: pd.Series[Any] = (end - pd.Timedelta(hours=12)).dt.normalize()
     return last.where(several, frame["gas_day"]).astype("datetime64[ns]")
 
 
@@ -300,8 +300,9 @@ def _on_each_gas_day(
     Returns:
         pd.DataFrame: The rows, with ``gas_day`` the day each stands for.
     """
-    begin = frame["gas_day"].clip(lower=first)
-    days = (_last_gas_day(frame).clip(upper=last) - begin).dt.days + 1
+    begin, end = frame["gas_day"], _last_gas_day(frame)
+    begin, end = begin.mask(begin < first, first), end.mask(end > last, last)
+    days = (end - begin).dt.days + 1
     # A record without a readable period has no gas day and stays one row.
     each = frame.assign(gas_day=begin)
     each = each.loc[each.index.repeat(days.fillna(1).astype("int64"))]

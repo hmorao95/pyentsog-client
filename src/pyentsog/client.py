@@ -1413,15 +1413,16 @@ class EntsogClient(BaseClient):
                 first += pd.offsets.MonthBegin(1)
                 if series is None or first > last:
                     raise
-        if first > asked:
+        archived = first > asked
+        _refuse_first_days(path, stored, records, spec, first, archived=archived)
+        if archived:
             until = first - pd.Timedelta(days=1)
             msg = (
-                f"ENTSOG no longer serves the gas days from {asked.date()} to "
-                f"{until.date()}, so {path} gets no rows for them ({series})."
+                f"ENTSOG refused the months before {first.date()} as archived, so "
+                f"{path} gets no rows from {asked.date()} to {until.date()} ({series})."
             )
             inside = str(Path(__file__).parent)
             warnings.warn(msg, UserWarning, skip_file_prefixes=(inside,))
-        _refuse_first_days(path, stored, records, spec, asked)
         period_type = options.get("period_type", "day")
         return _to_tidy(records, spec, period_type, first, last)
 
@@ -1599,22 +1600,22 @@ class EntsogClient(BaseClient):
         from ``start`` is written. Later runs re-fetch only from
         ``lookback_days`` before the last stored date, or before today if the
         file reaches into the future (operators revise provisional data for
-        weeks, and capacities are published ahead), then upsert on ``date`` and the dataset's
-        keys: new rows are appended and changed values overwrite stale ones;
-        stored history is kept. The update is wrapkit's ``update_frame``, so
-        the file has the same bytes on every run, and a stored file with other
-        columns (another dataset) raises
-        ``wrapkit.incremental.SchemaChangeError``.
+        weeks, and capacities are published ahead), then upsert on ``date`` and
+        the dataset's keys: new rows are appended and changed values overwrite
+        stale ones; stored history is kept. The update is wrapkit's
+        ``update_frame``, so the file has the same bytes on every run, and a
+        stored file with other columns (another dataset) or of the other
+        ``period_type`` raises ``wrapkit.incremental.SchemaChangeError``.
 
         A value of ``indicators``, ``point_directions``, ``points``,
         ``zones``, ``operators``, ``direction`` or ``adjacent_systems`` that
         the file does not hold yet is fetched from the file's first date. One
         without any data is asked for again, over that whole range, on every
-        run; a log warning says so. Gas days that ENTSOG has archived since
-        are left out, with a ``UserWarning``. When another change of the filters brings
+        run; a log warning says so. When another change of the filters brings
         in series the file does not hold (``countries``, a filter left out),
         only their rows of the look-back window are fetched and a
-        ``UserWarning`` says how to add the earlier ones.
+        ``UserWarning`` says how to add the earlier ones. Gas days that ENTSOG
+        has archived since are left out, with a ``UserWarning``.
 
         A series whose own last date is before the window (an operator that
         reports late) is read again from that date. One that ended more than a

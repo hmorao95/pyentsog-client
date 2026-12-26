@@ -53,7 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `update_csv` does not mix the two forms: a file whose capacities stand on
   their first gas day only raises `wrapkit.incremental.SchemaChangeError` and is
   left as it was, and the message gives the `lookback_days` that completes it.
-  Capacities that began before the file's first day are then added as well.
+  Capacities that began before the file's first day are then added as well. A
+  file whose first gas days ENTSOG has archived cannot be completed: write a new
+  extract to another file.
 - `update_csv` failed for good on a file that begins before the gas days ENTSOG
   still serves (about the last five years), as soon as it was asked for a value
   the file does not hold: a point or indicator added to the selection, one that
@@ -91,6 +93,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - The README's examples start in 2023. They started in 2015 and 2020, of which
   ENTSOG has archived at least 2015, so the `update_csv` example stopped with an
   error.
+
+### Changed
+
+- The lock file for development has wrapkit 0.11.8. The requirement stays
+  `wrapkit>=0.11,<0.12`.
 
 ## [0.3.0] - 2026-12-24
 

@@ -277,18 +277,21 @@ point- and zone-data methods returns a `polars.DataFrame`, with or without
 `update_csv(path, dataset, ...)` keeps a tidy CSV of `operational` or
 `aggregated` data. The first run writes the full extract from `start`; later
 runs re-fetch from `lookback_days` (90 by default) before the last stored date
-(before today, if the file holds capacities published ahead), since operators revise provisional values, upsert on `date` and the keys
-(indicator, point, operator and direction; for zone data, zone, operator,
-direction and adjacent system), and leave the file untouched when nothing
-changed. It returns only the new/revised rows. The update is wrapkit's
-`update_frame`: keep the dataset and options the same on every run, since a
-file with other columns raises `wrapkit.incremental.SchemaChangeError`.
+(before today, if the file holds capacities published ahead), since operators
+revise provisional values, upsert on `date` and the keys (indicator, point,
+operator and direction; for zone data, zone, operator, direction and adjacent
+system), and leave the file untouched when nothing changed. It returns only the
+new/revised rows. The update is wrapkit's
+`update_frame`: keep the dataset and `period_type` the same on every run, since a
+file of the other dataset or period type raises
+`wrapkit.incremental.SchemaChangeError`.
 `new_observations(existing, dataset, ...)` returns that delta for a DataFrame
 or CSV path without writing anything.
 
 A file with capacities written by version 0.3.0 or earlier holds each value on
 the first gas day of its period only. It raises the same error, and the message
-gives the `lookback_days` that completes it.
+gives the `lookback_days` that completes it. When ENTSOG has archived the file's
+first gas days it cannot be completed: write a new extract to another file.
 
 Selections can grow. A value of `indicators`, `point_directions`, `points`,
 `zones`, `operators`, `direction` or `adjacent_systems` that the file does not

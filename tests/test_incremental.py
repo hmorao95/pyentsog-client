@@ -406,9 +406,10 @@ def first_days(fake: FakeEntsog, tmp_path: Path) -> Path:
 def test_file_with_first_days_only(client: EntsogClient, first_days: Path) -> None:
     """This function checks that a file of version 0.3.0 is not mixed with daily rows, and how to complete it."""
     written = first_days.read_bytes()
-    for start in ({}, {"start": "2024-06"}):
+    later: dict[str, Any] = {**CAPACITY, "start": "2024-06"}
+    for args in (CAPACITY, later):
         with pytest.raises(SchemaChangeError, match="first gas day only") as caught:
-            client.update_csv(first_days, "operational", **CAPACITY, **start)
+            client.update_csv(first_days, "operational", **args)
         assert "lookback_days=365" in str(caught.value)
         assert first_days.read_bytes() == written
     client.update_csv(first_days, "operational", lookback_days=365, **CAPACITY)
@@ -428,6 +429,20 @@ def test_first_days_only_completed_from_the_start(
 # --------------------------------------------------------------------------- #
 # Gas days that ENTSOG has archived
 # --------------------------------------------------------------------------- #
+def test_first_days_only_older_than_the_service(
+    fake: FakeEntsog, first_days: Path
+) -> None:
+    """This function checks that a file of version 0.3.0 is not completed in part when its first gas days are archived."""
+    client = session_client(ArchiveSession(fake, "2024-06-01"))
+    written = first_days.read_bytes()
+    with pytest.raises(SchemaChangeError, match="lookback_days=365"):
+        client.update_csv(first_days, "operational", **CAPACITY)
+    with pytest.raises(SchemaChangeError, match="another file") as caught:
+        client.update_csv(first_days, "operational", lookback_days=365, **CAPACITY)
+    assert "lookback_days" not in str(caught.value)
+    assert first_days.read_bytes() == written
+
+
 def test_added_point_in_a_file_older_than_the_service(
     client: EntsogClient,
     fake: FakeEntsog,
@@ -440,7 +455,7 @@ def test_added_point_in_a_file_older_than_the_service(
     client.update_csv(path, "operational", start="2024", point_directions=[ONE], **args)
     monkeypatch.undo()
     later = session_client(ArchiveSession(fake, "2024-04-01"))
-    with pytest.warns(UserWarning, match="no longer serves") as caught:
+    with pytest.warns(UserWarning, match="as archived") as caught:
         later.update_csv(path, "operational", point_directions=[ONE, TWO], **FLOW)
     assert len(caught) == 1
     text = str(caught[0].message)

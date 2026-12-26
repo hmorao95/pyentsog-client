@@ -114,7 +114,8 @@ def _newest(dates: pd.Series[Any]) -> pd.Timestamp:
     Returns:
         pd.Timestamp: The last stored date, or today if that is earlier.
     """
-    return min(dates.max().normalize(), pd.Timestamp.today().normalize())
+    last: pd.Timestamp = dates.max().normalize()
+    return min(last, pd.Timestamp.today().normalize())
 
 
 def _filter_values(frame: pd.DataFrame, spec: Dataset) -> dict[str, pd.Series[Any]]:
@@ -375,6 +376,8 @@ def _refuse_first_days(
     records: pd.DataFrame,
     spec: Dataset,
     start: pd.Timestamp,
+    *,
+    archived: bool,
 ) -> None:
     """
     This function stops an update of a file that holds capacities on their first gas day only.
@@ -390,6 +393,7 @@ def _refuse_first_days(
         records (pd.DataFrame): The records fetched, in the default shape.
         spec (Dataset): The dataset.
         start (pd.Timestamp): The first gas day fetched.
+        archived (bool): Whether earlier gas days were asked for and refused.
 
     Raises:
         SchemaChangeError: If the file is of that kind.
@@ -413,13 +417,20 @@ def _refuse_first_days(
     }
     if old:
         back = max((_newest(dates) - first).days, 0)
+        way = (
+            f"To complete it, run update_csv once with lookback_days={back} and no "
+            f"start (on the command line, with --lookback-days {back}), or delete "
+            "the file and fetch it again."
+        )
+        if archived:
+            way = (
+                "It cannot be completed, as ENTSOG has archived its first gas days: "
+                "write a new extract to another file."
+            )
         msg = (
             f"{path} holds {_some([*old])} on the first gas day only, as versions up "
             "to 0.3.0 wrote a value that holds for longer. It was left as it was, "
-            "since rows for every gas day would not fit among those. To complete "
-            f"it, run update_csv once with lookback_days={back} and no start (on "
-            f"the command line, with --lookback-days {back}), or delete the file "
-            "and fetch it again."
+            f"since rows for every gas day would not fit among those. {way}"
         )
         raise SchemaChangeError(msg)
 

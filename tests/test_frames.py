@@ -2,6 +2,7 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+from itertools import pairwise  # For the start and the end of each gas day
 from pathlib import Path  # For the stored CSV
 
 import pandas as pd  # For the expected date
@@ -76,33 +77,29 @@ def test_aggregated_data_tidy(client: EntsogClient) -> None:
 WINTER = pd.date_range("2021-10-25", "2022-04-05")
 
 
-def winter(country: str) -> pd.Series:
+def starts(country: str) -> list[pd.Timestamp]:
     """
-    This function returns the hour at which a country's gas days start, by gas day.
+    This function returns the local times at which a country's gas days start, one more than ``WINTER``.
 
     Spain starts at 06:00 local time all year. Romania starts at 06:00 in
     summer and is reported at 05:00 from one clock change to the other.
     """
-    hours = pd.Series(6, index=WINTER)
-    if country == "RO":
-        hours["2021-10-31":"2022-03-26"] = 5
-    return hours
+    days = [*WINTER, WINTER[-1] + pd.Timedelta(days=1)]
+    first, last = pd.Timestamp("2021-10-31"), pd.Timestamp("2022-03-26")
+    return [
+        day + pd.Timedelta(hours=5 if country == "RO" and first <= day <= last else 6)
+        for day in days
+    ]
 
 
 @pytest.fixture(params=["RO", "ES"])
 def border(request: pytest.FixtureRequest, fake: FakeEntsog) -> str:
     """This function serves the flows of a Romanian or a Spanish operator, valued 0, 1, 2, ... by gas day."""
     operator = f"{request.param}-TSO-9001"
-    hours = winter(request.param)
+    times = starts(request.param)
     fake.tables["daily"] = [
-        record(
-            day + pd.Timedelta(hours=hour),
-            day + pd.Timedelta(days=1, hours=hours.get(day + pd.Timedelta(days=1), 6)),
-            number,
-            indicator="Physical Flow",
-            operatorKey=operator,
-        )
-        for number, (day, hour) in enumerate(hours.items())
+        record(first, end, number, indicator="Physical Flow", operatorKey=operator)
+        for number, (first, end) in enumerate(pairwise(times))
     ]
     return operator
 
@@ -167,8 +164,10 @@ def test_update_repairs_shifted_days(
     )
     # Version 0.3.0 dated a day that starts at 05:00 one day early, and the
     # later of the two rows of 30 October stayed.
-    early = right["date"].map(winter(border[:2])) == 5
-    old = right.assign(date=right["date"] - pd.to_timedelta(early.astype(int), "D"))
+    shifted = [
+        (time - pd.Timedelta(hours=6)).normalize() for time in starts(border[:2])[:-1]
+    ]
+    old = right.assign(date=shifted)
     old.drop_duplicates("date", keep="last").to_csv(path, index=False)
     client.update_csv(
         path,
