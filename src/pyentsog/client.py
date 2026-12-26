@@ -56,7 +56,7 @@ Example:
 Command line:
     pyentsog-client interconnections --from-zone ES --to-zone FR
     pyentsog-client physical-flows --start 2024-01 --point-directions ES-TSO-0006ITP-00304exit
-    pyentsog-client update-csv flows.csv operational --indicators "Physical Flow" --start 2020
+    pyentsog-client update-csv flows.csv operational --indicators "Physical Flow" --start 2023
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -1640,7 +1640,8 @@ class EntsogClient(BaseClient):
             was already up to date.
 
         Raises:
-            ValueError: If the file does not exist yet and no ``start`` is given.
+            ValueError: If the file does not exist or holds no rows yet and no
+                ``start`` is given.
         """
         path = Path(path)
         spec = _dataset(dataset)
@@ -1653,7 +1654,7 @@ class EntsogClient(BaseClient):
         stored = _stored_rows(path, spec)
         if stored is None:
             if "start" not in options:
-                msg = f"{path} does not exist yet: give a start date for the first run."
+                msg = f"{path} holds no rows yet: give a start date for the first run."
                 raise ValueError(msg)
             fresh = self._fetch(spec.key, options)
         else:

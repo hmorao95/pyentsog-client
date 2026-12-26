@@ -90,7 +90,7 @@ pirineos = client.interconnections(from_zone="ES", to_zone="FR")
 
 # Point data; dates are inclusive gas days or periods (2024, 2024-Q2, 2024-06, a day)
 flows = client.physical_flows(
-    "2022", "2024", point_directions=pirineos["from_point_direction"]
+    "2023", "2024", point_directions=pirineos["from_point_direction"]
 )
 hourly = client.physical_flows(
     "2024-01", "2024-01", "ES-TSO-0006ITP-00304exit", period_type="hour"
@@ -124,7 +124,7 @@ client.update_csv(
     "operational",
     indicators="Physical Flow",
     point_directions="ES-TSO-0006ITP-00304exit",
-    start="2015",
+    start="2023",
 )
 ```
 
@@ -317,7 +317,7 @@ for a series added later. The update takes what is still served and a
 `UserWarning` names the gas days left out.
 
 ```python
-client.update_csv("spain.csv", "aggregated", zones="ES", start="2020")
+client.update_csv("spain.csv", "aggregated", zones="ES", start="2023")
 delta = client.new_observations(
     "pirineos.csv",
     "operational",
@@ -346,7 +346,7 @@ uv run pyentsog-client operational-data "Nomination;Renomination" 2024-06 --oper
 uv run pyentsog-client aggregated-data --start 2024 --zones ES --direction exit --tidy
 
 uv run pyentsog-client query interruptions --params "from=2024-01-01&to=2024-01-31&operatorKey=ES-TSO-0006"
-uv run pyentsog-client update-csv pirineos.csv operational --indicators "Physical Flow" --point-directions ES-TSO-0006ITP-00304exit --start 2015
+uv run pyentsog-client update-csv pirineos.csv operational --indicators "Physical Flow" --point-directions ES-TSO-0006ITP-00304exit --start 2023
 ```
 
 Arguments that take several values separate them with `;` or `,`. Printed
@@ -375,7 +375,7 @@ On the command line, two flags work with any command (before or after it):
 uv run pyentsog-client physical-flows --start 2024 --points ITP-00304 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run pyentsog-client update-csv spain.csv aggregated --zones ES --start 2020 --log-file entsog.log
+uv run pyentsog-client update-csv spain.csv aggregated --zones ES --start 2023 --log-file entsog.log
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the

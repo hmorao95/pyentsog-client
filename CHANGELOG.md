@@ -83,6 +83,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   operators: ENTSOG writes an empty text in `isCmpRelevant` for those. The
   columns `is_cmp_relevant`, `is_cam_relevant` and `is_archived` now have
   pandas' nullable `boolean` type, with a missing value for an empty text.
+- On the command line, `update-csv` ignored `--start` when a first run had found
+  nothing and written only the header, and then asked for a start date for ever.
+- `query --params` dropped a filter without a value, such as `operatorKey=` from
+  an unset shell variable, and asked for all of Europe. It is now an error. A
+  separator with nothing after it still changes nothing.
+- The README's examples start in 2023. They started in 2015 and 2020, of which
+  ENTSOG has archived at least 2015, so the `update_csv` example stopped with an
+  error.
 
 ## [0.3.0] - 2026-12-24
 
