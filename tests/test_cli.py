@@ -219,6 +219,16 @@ def test_cli_query_refuses_a_filter_without_value(
     assert not fake.calls
 
 
+def test_cli_month_written_with_a_dot(cli: Any, fake: FakeEntsog) -> None:
+    """This function checks that --start and --end keep the 0 of a month such as 2023.10."""
+    for month in ("2023-10", "2023.10"):
+        command = ["physical-flows", "--start", month, "--end", month]
+        fire.Fire(cli, command=command)
+    dash, dot = fake.data_calls()
+    assert dot == dash
+    assert (dash["from"], dash["to"]) == ("2023-10-01", "2023-10-31")
+
+
 def test_cli_query_refuses_a_filter_given_twice(cli: Any, fake: FakeEntsog) -> None:
     """This function checks that a filter given twice is an error, not a query for its last value."""
     params = "operatorKey=ES-TSO-9001&from=2024-01-01&operatorKey=FR-TSO-9001"

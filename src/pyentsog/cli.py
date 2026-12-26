@@ -55,9 +55,11 @@ _CLI_HANDLER_FLAG = "_pyentsog_cli_handler"
 _BOOL_FLAGS = ("tidy", "full", "has_data")
 
 # CLI arguments kept as typed: python-fire would read ``ES,FR`` as a tuple and
-# ``ITP-00304`` could look like arithmetic. Several values are separated by
-# ``;`` or ``,``.
+# ``ITP-00304`` could look like arithmetic, and the month ``2026.10`` would become
+# the number 2026.1. Several values are separated by ``;`` or ``,``.
 _RAW_TEXT_ARGS = (
+    "start",
+    "end",
     "dataset",
     "endpoint",
     "params",

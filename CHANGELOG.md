@@ -119,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   separator with nothing after it still changes nothing. A filter given twice, of
   which only the last value was used, is an error as well: write several values in
   one filter, separated by commas.
+- On the command line `--start 2026.10` and `--end 2026.10` were read as January
+  2026, as the 0 at the end was lost; `2026-10`, as the documentation writes it,
+  was right. **Fetch files again whose month was typed with a dot and ends in
+  10.**
 - A second, identical `update_csv` on a file shorter than the look-back window
   added rows from before the file's first date and reported them as new: a file
   begun on 10 December began in September after the next run. The window now stops
