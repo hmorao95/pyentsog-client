@@ -1414,7 +1414,7 @@ class EntsogClient(BaseClient):
                 if series is None or first > last:
                     raise
         archived = first > asked
-        _refuse_first_days(path, stored, records, spec, first, archived=archived)
+        _refuse_first_days(path, stored, records, spec, first, last, archived=archived)
         if archived:
             until = first - pd.Timedelta(days=1)
             msg = (
@@ -1602,7 +1602,8 @@ class EntsogClient(BaseClient):
         file reaches into the future (operators revise provisional data for
         weeks, and capacities are published ahead), then upsert on ``date`` and
         the dataset's keys: new rows are appended and changed values overwrite
-        stale ones; stored history is kept. The update is wrapkit's
+        stale ones; stored history is kept. No row is ever deleted, so a value
+        that ENTSOG withdraws without a replacement stays. The update is wrapkit's
         ``update_frame``, so the file has the same bytes on every run, and a
         stored file with other columns (another dataset) or of the other
         ``period_type`` raises ``wrapkit.incremental.SchemaChangeError``.

@@ -41,6 +41,9 @@ _YES_NO = ("is_cmp_relevant", "is_cam_relevant", "is_archived")
 # to 25 hours.
 _ONE_DAY = pd.Timedelta(hours=36)
 
+# Stands for the last gas day of a record that ends later than this.
+_FAR = pd.Timestamp("2200-01-01")
+
 
 # --------------------------------------------------------------------------- #
 # Reference lists: the columns kept unless full=True
@@ -282,6 +285,8 @@ def _last_gas_day(frame: pd.DataFrame) -> pd.Series[Any]:
     # midnight at some operators) closes the gas day before.
     end = frame["period_to"].dt.tz_convert("CET").dt.tz_localize(None)
     last: pd.Series[Any] = (end - pd.Timedelta(hours=12)).dt.normalize()
+    # An end such as the year 9999 is beyond what nanoseconds can hold.
+    last = last.mask(last > _FAR, _FAR)
     return last.where(several, frame["gas_day"]).astype("datetime64[ns]")
 
 

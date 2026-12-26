@@ -426,6 +426,18 @@ def test_first_days_only_completed_from_the_start(
     assert counts(first_days, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 1}
 
 
+def test_first_days_only_not_completed_in_part(
+    client: EntsogClient, first_days: Path
+) -> None:
+    """This function checks that an update that ends before the last stored day does not complete half of a file of version 0.3.0."""
+    written = first_days.read_bytes()
+    args: dict[str, Any] = {"indicators": "Firm Booked", "end": "2024-06-30"}
+    for more in ({"start": "2024"}, {"lookback_days": 365}):
+        with pytest.raises(SchemaChangeError, match="an end of 2024-12-31 or later"):
+            client.update_csv(first_days, "operational", **args, **more)
+        assert first_days.read_bytes() == written
+
+
 # --------------------------------------------------------------------------- #
 # Gas days that ENTSOG has archived
 # --------------------------------------------------------------------------- #

@@ -376,6 +376,7 @@ def _refuse_first_days(
     records: pd.DataFrame,
     spec: Dataset,
     start: pd.Timestamp,
+    end: pd.Timestamp,
     *,
     archived: bool,
 ) -> None:
@@ -393,6 +394,7 @@ def _refuse_first_days(
         records (pd.DataFrame): The records fetched, in the default shape.
         spec (Dataset): The dataset.
         start (pd.Timestamp): The first gas day fetched.
+        end (pd.Timestamp): The last gas day fetched.
         archived (bool): Whether earlier gas days were asked for and refused.
 
     Raises:
@@ -400,7 +402,7 @@ def _refuse_first_days(
     """
     dates = pd.to_datetime(stored["date"], format="ISO8601")
     first, last = dates.min().normalize(), dates.max().normalize()
-    if start <= first:
+    if start <= first and end >= last:
         return
     several = records["period_to"] - records["period_from"] > _ONE_DAY
     long = records[several & records["value"].notna()]
@@ -418,9 +420,10 @@ def _refuse_first_days(
     if old:
         back = max((_newest(dates) - first).days, 0)
         way = (
-            f"To complete it, run update_csv once with lookback_days={back} and no "
-            f"start (on the command line, with --lookback-days {back}), or delete "
-            "the file and fetch it again."
+            f"To complete it, run update_csv once with lookback_days={back}, no start "
+            f"and an end of {last.date()} or later (on the command line, with "
+            f"--lookback-days {back}; no end means today), or delete the file and "
+            "fetch it again."
         )
         if archived:
             way = (
