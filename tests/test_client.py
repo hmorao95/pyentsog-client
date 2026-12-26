@@ -296,6 +296,35 @@ def test_operational_data_polars(client: EntsogClient) -> None:
     assert frame.columns[0] == "date"
 
 
+def test_exempted_points_to_polars_and_parquet(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that the empty text ENTSOG writes for an exempted point's yes/no fields is a missing value."""
+    # One row in three is an exemption, without a value.
+    for row in fake.tables["daily"][::3]:
+        row.update({"isCmpRelevant": "", "isCamRelevant": None, "value": None})
+        del row["isArchived"]
+    args: dict[str, Any] = {"start": "2024-01-01", "end": "2024-01-03"}
+    frame = client.physical_flows(**args)
+    assert frame["is_cmp_relevant"].isna().sum() == 2
+    assert frame["is_cmp_relevant"].sum() == 4
+    flags = ["is_cmp_relevant", "is_cam_relevant", "is_archived"]
+    assert set(frame[flags].dtypes.astype(str)) == {"boolean"}
+    polars = client.physical_flows(**args, as_polars=True)
+    assert polars["is_cmp_relevant"].null_count() == 2
+    path = client.to_parquet(
+        tmp_path / "f.parquet", "operational", indicators="Physical Flow", **args
+    )
+    assert pd.read_parquet(path)["is_cmp_relevant"].isna().sum() == 2
+
+
+def test_unexpected_yes_no_values_stay(client: EntsogClient, fake: FakeEntsog) -> None:
+    """This function checks that a yes/no field with other values comes back as the API sends it."""
+    fake.tables["daily"][0]["isCmpRelevant"] = "partly"
+    frame = client.physical_flows("2024-01-01", "2024-01-01")
+    assert "partly" in frame["is_cmp_relevant"].tolist()
+
+
 def test_polars_missing_gives_hint(
     client: EntsogClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

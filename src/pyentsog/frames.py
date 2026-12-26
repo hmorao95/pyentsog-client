@@ -34,6 +34,9 @@ _GAS_DAY_START = pd.Timedelta(hours=6)
 # belongs to the gas day under way, under which ENTSOG files it.
 _NIGHT_ENDS = 3
 
+# Fields that hold yes or no, or an empty text in the records of exempted points.
+_YES_NO = ("is_cmp_relevant", "is_cam_relevant", "is_archived")
+
 # A period longer than this holds for several gas days; a single one lasts 23
 # to 25 hours.
 _ONE_DAY = pd.Timedelta(hours=36)
@@ -227,7 +230,8 @@ def _data_frame(
     This function types the rows of a time-series answer.
 
     Adds a ``gas_day`` column first; ``period_from``, ``period_to`` and
-    ``last_update_date_time`` become UTC timestamps and ``value`` float. Rows
+    ``last_update_date_time`` become UTC timestamps, ``value`` float and the
+    yes/no fields nullable booleans (an empty text is a missing value). Rows
     are sorted by the dataset's keys and period start.
 
     Args:
@@ -250,6 +254,11 @@ def _data_frame(
                 frame[col], utc=True, errors="coerce", format="ISO8601"
             )
     frame["value"] = pd.to_numeric(frame["value"], errors="coerce").astype("float64")
+    for col in _YES_NO:
+        if col in frame.columns:
+            known = frame[col].mask(frame[col].eq(""))
+            if pd.api.types.infer_dtype(known, skipna=True) in {"boolean", "empty"}:
+                frame[col] = known.astype("boolean")
     order = [*spec.keys, "period_from"]
     return frame.sort_values(order, kind="stable").reset_index(drop=True)
 

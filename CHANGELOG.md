@@ -78,6 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   column of files kept with `update_csv`**: one with both `kWh/h` and `kWh/d` is
   mixed (for calorific values, look for rows at midnight that do not fit), and
   has to be deleted and fetched again.
+- `as_polars=True` and Parquet output failed in the default shape whenever an
+  exempted point was among the rows, as for all points of nearly half of the
+  operators: ENTSOG writes an empty text in `isCmpRelevant` for those. The
+  columns `is_cmp_relevant`, `is_cam_relevant` and `is_archived` now have
+  pandas' nullable `boolean` type, with a missing value for an empty text.
 
 ## [0.3.0] - 2026-12-24
 

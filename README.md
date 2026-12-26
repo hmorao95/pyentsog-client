@@ -263,7 +263,8 @@ Rows are sorted by the dimensions, then `date`. A record that holds for several
 gas days, such as a capacity, gives a row for each. The default output keeps every
 field of the API, in snake_case, typed, including records without a value
 (exemptions, and stray one-hour records the platform files among daily
-data).
+data). The yes/no fields `is_cmp_relevant`, `is_cam_relevant` and `is_archived`
+are nullable booleans, missing for exemptions.
 
 ### Polars
 
