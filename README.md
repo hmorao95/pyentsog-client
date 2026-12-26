@@ -206,11 +206,12 @@ European (summer) time. `start` and `end` name gas days, both inclusive;
 
 A daily record is dated by the day the operator wrote, also when its gas day
 starts at another hour: Romania and Finland report 05:00 for part of the data,
-France 07:00 or 08:00.
+France 07:00 or 08:00. Version 0.3.0 and earlier dated the days that start at
+05:00 one day early; the changelog says how to correct a stored file.
 
-ENTSOG archives old gas days and serves about the last five years: 1 January
-2021 was still there on 25 December 2026, January 2015 was not. An earlier
-`start` is an error (HTTP 404) that says so.
+ENTSOG archives old gas days and serves about the last five years: on 26
+December 2026, 1 January 2021 was still there and 31 December 2020 was not. An
+earlier `start` is an error (HTTP 404) that says so.
 
 The default frames carry `gas_day` (a date) plus `period_from` and
 `period_to` as UTC timestamps. In the tidy shape `date` is the gas day for

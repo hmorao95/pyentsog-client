@@ -133,18 +133,19 @@ versions in `uv.lock` if it moved them past those.
   for each asked gas day, the default frame keeps one row per record. The
   parameter `periodize=1` would make ENTSOG send every day of the whole period.
 - Not every operator starts its gas day at 06:00: Romania and Finland are at
-  05:00 in winter 2021-22 and on single clock-change days, France at 07:00 or
-  08:00, and a few records start at midnight. `_gas_day` keeps the date written
-  in `periodFrom`; only a single day that starts at midnight counts to the day
-  before, as in the record's `id`.
+  05:00 in parts of 2021 to 2023 and of 2025, on days that differ from point to
+  point, France at 07:00 or 08:00, and a few records start at midnight.
+  `_gas_day` keeps the date written in `periodFrom`; only a single day that
+  starts at midnight counts to the day before, as in the record's `id`.
 - Heavy queries get an HTML "500 Internal Server Error" page asking for
   narrower queries (under 5 seconds, `pointDirection`, short ranges, no
   concurrency). 500 is not in the retry statuses on purpose.
 - Parameter values are case-sensitive (`Firm Booked` works, `Firm booked`
   does not); `_indicator` fixes the case of known indicators.
 - Gas days older than about five years are archived: a request that starts among
-  them gets a 404 with "archived on a rolling basis" (`_ArchivedError`). 1
-  January 2021 was still served on 25 December 2026; the exact rule is unknown.
+  them gets a 404 with "archived on a rolling basis" (`_ArchivedError`). On 26
+  December 2026, 1 January 2021 was still served and 31 December 2020 refused,
+  which fits a cut by calendar year; the exact rule is unknown.
 - Unknown endpoints answer 400 JSON (`title`, `detail`); unknown parameters
   are treated as filters on a missing field and return nothing.
 

@@ -10,55 +10,75 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 ### Fixed
 
 - Gas days that an operator starts at 05:00 Central European time were dated one
-  day early, in every version so far. This concerns the Romanian operator
-  (`RO-TSO-0001`) on the gas days 31 October 2021 to 26 March 2022, 30 October
-  2022 and 29 October 2023, in point and zone data, and Finnish zone data and
-  calorific values (seen on 15 December 2021; how long it lasted is not known).
-  For Romania, 11 November 2022 to 19 October 2023 and the days after 5 November
-  2024 were not looked at.
-  In the tidy shape 30 October 2021 held the value of 31 October, every day after
-  it the value of the next day, and 26 March 2022 was missing; a single day asked
-  for alone came back empty. Daily data now carry the day the operator wrote. In
-  the default shape this also moves the records without a value (exemptions) that
-  some other operators start between 03:00 and 05:00.
+  day early, in every version so far. This was seen for the Romanian operator
+  (`RO-TSO-0001`) and the Finnish one (`FI-TSO-0003`), in point and zone data: in
+  the winters between January 2021 and February 2023, on single days around a
+  clock change, and in autumn 2025. The days differ from point to point, so no
+  list of them is complete. In the tidy shape each of those days held the value
+  of the next one, the day before them was overwritten and the last of them was
+  missing; a single day asked for alone came back empty. Daily data now carry the
+  day the operator wrote. In the default shape this also moves the records
+  without a value (exemptions) that some other operators start between 03:00 and
+  05:00.
 
-  **Fetch the affected data again before 31 December 2026.** ENTSOG removes data
-  older than about five years, and the autumn of 2021 may go at the turn of the
-  year:
+  **Fetch all daily data of these two operators again by 31 December 2026.**
+  ENTSOG removes old data: on 26 December 2026 it still served 1 January 2021 and
+  refused 31 December 2020. January to March 2021 goes first. If the cut follows
+  the calendar year, as those two days suggest, all of 2021 goes at once.
 
-  - A tidy CSV: delete the shifted rows first, then fetch them again with this
-    version. An update alone is not enough: it overwrites and adds rows but
-    deletes none, so where a series begins in that winter or has a gap in it, a
-    shifted row would stay beside the right ones, one day early. Keep a copy of
-    the file until the update has worked.
+  - A tidy CSV of daily data: keep a copy, delete the rows of both operators from
+    the first gas day that ENTSOG still serves, and fetch them again with this
+    version. An update alone is not enough: it never deletes a row, so a row
+    dated one day early can stay beside the right ones. **Do not delete older
+    rows**, as ENTSOG no longer has them: they stay as they are and may be one
+    day early. The one exception is the day just before: where the first day
+    served starts at 05:00, that row holds its value and has to go too.
 
     ```python
+    import pandas as pd
+    from pyentsog import EntsogClient
+
+    client = EntsogClient()
+    both = ["RO-TSO-0001", "FI-TSO-0003"]
+    # The arguments of the file's usual update, with these two operators.
+    usual = {"indicators": "Physical Flow", "operators": both}
+    served = "2021-01-01"  # the first gas day that ENTSOG still serves
+    before = "2020-12-31"  # the day before it
     rows = pd.read_csv("flows.csv", dtype=str, keep_default_na=False)
-    shifted = rows["operator_key"].eq("RO-TSO-0001") & (
-        rows["date"].between("2021-10-30", "2022-03-26")
-        | rows["date"].isin(["2022-10-29", "2023-10-28"])
-    )
-    rows[~shifted].to_csv("flows.csv", index=False)
-    # Then the file's usual update, once with this start:
-    client.update_csv("flows.csv", "operational", ..., start="2021-10-30")
+    rows.to_csv("flows-copy.csv", index=False)
+
+    # The series that start the first day served at 05:00.
+    first = client.operational_data(start=served, end=served, **usual)
+    hour = first["period_from"].dt.tz_convert("Europe/Brussels").dt.hour
+    keys = ["indicator", "operator_key", "point_key", "direction_key"]
+    early = pd.MultiIndex.from_frame(first.loc[hour.eq(5), keys])
+
+    again = rows["operator_key"].isin(both) & rows["date"].ge(served)
+    again |= rows["date"].eq(before) & pd.MultiIndex.from_frame(rows[keys]).isin(early)
+    rows[~again].to_csv("flows.csv", index=False)
+
+    start = max(served, rows["date"].min())
+    client.update_csv("flows.csv", "operational", start=start, **usual)
     ```
 
-    On the command line, give a `--lookback-days` that reaches back to that day
-    instead of the start. It does not reach behind the first row left in the
-    file: if that is later than the first day you deleted, delete the whole file
-    and fetch it again. For the Finnish operator (`FI-TSO-0003`) delete and
-    fetch all rows from 1 January 2021 on, the earliest gas day that ENTSOG was
-    still seen to serve on 25 December 2026.
+    For zone data (`"aggregated"`) ask `aggregated_data` for the first day, and
+    put `bz_key` and `adjacent_systems_key` in the place of `point_key`. If the
+    update fails, put the copy back. On the command line, give the update both
+    `--start` and a `--lookback-days` that reaches back to the same day. It does
+    not reach behind the first row left in the file: if that is later than the
+    start, use Python. A file that also holds capacities has to be fetched again
+    as a whole, see below.
   - Any other tidy extract: fetch it again.
-  - An extract in the default shape: no new request is needed. Its
-    **`period_from` column is right in 0.3.0 as well**: the date in it is the gas
-    day; only `gas_day` is one day early. The one row that can be missing is the
-    first day asked for.
-  - If this version comes too late for you, save the winter with 0.3.0 in the
-    default shape (`tidy=False`) from 29 October 2021 on, and use the date of
-    `period_from`. Once the data are gone, a tidy file can still be corrected by
-    moving those rows one day forward; only the value of 30 October 2021 itself
-    (and of 29 October 2022 and 28 October 2023) cannot be recovered from it.
+  - An extract in the default shape: no new request is needed, for any operator.
+    Its **`period_from` column is right in 0.3.0 as well**: the date in it, in
+    Central European time, is the gas day; only `gas_day` is one day early. The
+    one row that can be missing is the first day asked for.
+  - If this version comes too late for you, save the data with 0.3.0. Use
+    `client.query("operationaldatas", ...)`, one month at a time from 1 January
+    2021, and take the gas day from `period_from`: the other methods of 0.3.0
+    leave out a first gas day that starts at 05:00. Once ENTSOG has removed the
+    data, a tidy file cannot be corrected with certainty, since it does not show
+    which days were shifted.
 - Capacities were missing on most gas days, in every version so far. ENTSOG
   publishes them as records that hold for days, months or years, and the client
   kept each on the first gas day of its period only: a capacity already in force

@@ -4,7 +4,6 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 from itertools import pairwise  # For the start and the end of each gas day
 from pathlib import Path  # For the stored CSV
-from typing import Any  # For loose arguments
 
 import pandas as pd  # For the expected date
 import polars as pl  # For checking the polars result
@@ -13,9 +12,11 @@ import pytest  # For raises checks
 from fakes import (
     ES_EXIT,  # For the Spanish exit point direction
     FR_ENTRY,  # For the French entry point direction
+    ArchiveSession,  # For a service that has archived the first gas days
     FakeEntsog,  # For the fake service
     fixture_rows,  # For the rows of a fixture
     record,  # For made-up daily records
+    session_client,  # For a client on that service
 )
 from pyentsog import EntsogClient  # For the client fixture's type
 
@@ -78,18 +79,31 @@ def test_aggregated_data_tidy(client: EntsogClient) -> None:
 WINTER = pd.date_range("2021-10-25", "2022-04-05")
 
 
-def starts(country: str) -> list[pd.Timestamp]:
-    """
-    This function returns the local times at which a country's gas days start, one more than ``WINTER``.
+# Ranges of gas days that start at 05:00, as seen at Romanian points.
+EARLY = [
+    ("2021-01-01", "2021-03-27"),
+    ("2021-10-31", "2022-03-26"),
+    ("2025-10-26", "2025-11-08"),
+    ("2025-11-10", "2025-11-23"),
+]
 
-    Spain starts at 06:00 local time all year. Romania starts at 06:00 in
-    summer and is reported at 05:00 from one clock change to the other.
+
+def starts(country: str, days: pd.DatetimeIndex = WINTER) -> list[pd.Timestamp]:
     """
-    days = [*WINTER, WINTER[-1] + pd.Timedelta(days=1)]
-    first, last = pd.Timestamp("2021-10-31"), pd.Timestamp("2022-03-26")
+    This function returns the local times at which a country's gas days start, one more than ``days``.
+
+    Spain starts at 06:00 local time all year. Romania is reported at 05:00 in
+    the ranges of ``EARLY`` and starts at 06:00 otherwise.
+    """
     return [
-        day + pd.Timedelta(hours=5 if country == "RO" and first <= day <= last else 6)
-        for day in days
+        day
+        + pd.Timedelta(
+            hours=5
+            if country == "RO"
+            and any(pd.Timestamp(a) <= day <= pd.Timestamp(z) for a, z in EARLY)
+            else 6
+        )
+        for day in [*days, days[-1] + pd.Timedelta(days=1)]
     ]
 
 
@@ -132,6 +146,23 @@ def test_one_gas_day_alone(client: EntsogClient, border: str, day: str) -> None:
     tidy = client.physical_flows(day, day, operators=border, tidy=True)
     assert tidy["date"].tolist() == [pd.Timestamp(day)]
     assert tidy["value"].tolist() == [WINTER.get_loc(day)]
+
+
+@pytest.mark.parametrize(
+    ("first", "last"), [("2021-01-01", "2021-04-05"), ("2025-10-20", "2025-11-30")]
+)
+def test_gas_days_in_other_periods(
+    client: EntsogClient, fake: FakeEntsog, first: str, last: str
+) -> None:
+    """This function checks the other ranges of days that start at 05:00, from the first day asked for."""
+    days = pd.date_range(first, last)
+    fake.tables["daily"] = [
+        record(begin, end, number, indicator="Physical Flow", operatorKey="RO-TSO-9001")
+        for number, (begin, end) in enumerate(pairwise(starts("RO", days)))
+    ]
+    tidy = client.physical_flows(first, last, tidy=True)
+    assert tidy["date"].tolist() == days.tolist()
+    assert tidy["value"].tolist() == list(range(len(days)))
 
 
 def test_zone_gas_day_that_starts_early(client: EntsogClient, fake: FakeEntsog) -> None:
@@ -183,42 +214,65 @@ def test_update_repairs_shifted_days(
     assert stored["value"].tolist() == right["value"].tolist()
 
 
-def test_shifted_rows_deleted_before_the_update(
-    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
-) -> None:
-    """This function checks the changelog's way to correct a file dated by version 0.3.0, for a series with a gap."""
-    times = starts("RO")
-    # The operator reported nothing for 10 and 11 January 2022.
-    gap = [WINTER.get_loc("2022-01-10"), WINTER.get_loc("2022-01-11")]
-    fake.tables["daily"] = [
-        record(
-            first,
-            end,
-            None if number in gap else number,
-            indicator="Physical Flow",
-            operatorKey="RO-TSO-0001",
-        )
-        for number, (first, end) in enumerate(pairwise(times))
-    ]
-    args: dict[str, Any] = {"operators": "RO-TSO-0001", "end": "2022-04-05"}
-    right = client.physical_flows("2021-10-25", tidy=True, **args)
-    shifted = [
-        (time - pd.Timedelta(hours=6)).normalize()
-        for number, time in enumerate(times[:-1])
-        if number not in gap
-    ]
-    old = right.assign(date=shifted).drop_duplicates("date", keep="last")
-    # The value of 12 January, on a day without a report.
-    assert pd.Timestamp("2022-01-11") in old["date"].tolist()
+BOTH = ["RO-TSO-0001", "FI-TSO-0003"]
+
+
+def serve_early_2021(fake: FakeEntsog) -> dict[float, pd.Timestamp]:
+    """
+    This function serves flows from 20 December 2020 to 5 April 2021 for three operators.
+
+    Only the Romanian one starts gas days at 05:00, and it has a gap of two
+    days. Returns the date that version 0.3.0 gave each value.
+    """
+    days = pd.date_range("2020-12-20", "2021-04-05")
+    gap = pd.to_datetime(["2021-02-10", "2021-02-11"])
+    dated: dict[float, pd.Timestamp] = {}
+    fake.tables["daily"] = []
+    for number, operator in enumerate([*BOTH, "ES-TSO-9001"], start=1):
+        for n, (begin, end) in enumerate(pairwise(starts(operator[:2], days))):
+            if operator == BOTH[0] and days[n] in gap:
+                continue
+            value = 1000 * number + n
+            fields = {"indicator": "Physical Flow", "operatorKey": operator}
+            fake.tables["daily"].append(record(begin, end, value, **fields))
+            dated[value] = (begin - pd.Timedelta(hours=6)).normalize()
+    return dated
+
+
+def test_shifted_rows_fetched_again(fake: FakeEntsog, tmp_path: Path) -> None:
+    """This function checks the changelog's way to correct a file of version 0.3.0, for one that begins before the served days."""
+    dated = serve_early_2021(fake)
     path = tmp_path / "flows.csv"
-    kept = old[~old["date"].between("2021-10-30", "2022-03-26")]
-    kept.to_csv(path, index=False)
+    client = session_client(ArchiveSession(fake, "2020-01-01"))
+    right = client.physical_flows("2020-12-20", "2021-04-05", tidy=True)
+    # Of two rows of one day the later stayed.
+    old = right.assign(date=right["value"].map(dated))
+    old = old.drop_duplicates(["date", "operator_key"], keep="last")
+
+    client = session_client(ArchiveSession(fake, "2021-01-01"))
+    first = client.physical_flows("2021-01-01", "2021-01-01", operators=BOTH)
+    hour = first["period_from"].dt.tz_convert("Europe/Brussels").dt.hour
+    early = first.loc[hour.eq(5), "operator_key"]
+    assert early.tolist() == [BOTH[0]]
+    again = old["operator_key"].isin(BOTH) & old["date"].ge("2021-01-01")
+    again |= old["date"].eq("2020-12-31") & old["operator_key"].isin(early)
+    old[~again].to_csv(path, index=False)
     client.update_csv(
-        path, "operational", indicators="Physical Flow", start="2021-10-30", **args
+        path,
+        "operational",
+        indicators="Physical Flow",
+        operators=BOTH,
+        start="2021-01-01",
+        end="2021-04-05",
     )
-    stored = pd.read_csv(path, parse_dates=["date"])
-    assert stored["date"].tolist() == right["date"].tolist()
-    assert stored["value"].tolist() == right["value"].tolist()
+
+    # The Romanian value of 31 December 2020 is lost: that of 1 January took its place.
+    lost = right["operator_key"].eq(BOTH[0]) & right["date"].eq("2020-12-31")
+    pd.testing.assert_frame_equal(
+        pd.read_csv(path, parse_dates=["date"]),
+        right[~lost].reset_index(drop=True),
+        check_dtype=False,
+    )
 
 
 # --------------------------------------------------------------------------- #
