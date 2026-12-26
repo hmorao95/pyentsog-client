@@ -702,12 +702,14 @@ def test_update_csv_cycle(
     assert len(created) == 4
     stored = pd.read_csv(path)
     assert list(stored.columns)[:2] == ["date", "indicator"]
-    # The look-back reaches back 90 days and finds an older day.
+    # The look-back stops at the file's first day; an earlier start adds an older one.
     before = len(fake.data_calls())
-    older = client.update_csv(path, "operational", end="2024-01-02", **args)
-    assert older["date"].tolist() == [pd.Timestamp("2023-10-29")]
-    assert fake.data_calls()[before]["from"] == "2023-10-04"
     assert client.update_csv(path, "operational", end="2024-01-02", **args).empty
+    assert fake.data_calls()[before]["from"] == "2024-01-01"
+    older = client.update_csv(
+        path, "operational", start="2023-10-29", end="2024-01-02", **args
+    )
+    assert older["date"].tolist() == [pd.Timestamp("2023-10-29")]
     # A revision and a new day arrive.
     fake.tables["daily"][1]["value"] = 5
     delta = client.update_csv(path, "operational", end="2024-01-03", **args)

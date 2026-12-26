@@ -492,10 +492,18 @@ class _Cli:
             str: The table, or a status line when ``out`` is used.
 
         Raises:
-            ValueError: If a filter has no value.
+            ValueError: If a filter has no value or is given twice.
         """
         pairs = [p for p in re.split(r"[&;]", str(params or "")) if p.strip()]
-        options = dict(parse_qsl("&".join(pairs), keep_blank_values=True))
+        given = parse_qsl("&".join(pairs), keep_blank_values=True)
+        options = dict(given)
+        names = [name for name, _ in given]
+        if twice := sorted({name for name in names if names.count(name) > 1}):
+            msg = (
+                f"{', '.join(twice)} given more than once in --params; write "
+                "several values in one, separated by commas (operatorKey=A,B)."
+            )
+            raise ValueError(msg)
         if empty := [name for name, value in options.items() if not value.strip()]:
             msg = (
                 f"No value for {', '.join(empty)} in --params; leave a filter out "

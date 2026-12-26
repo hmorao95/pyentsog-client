@@ -182,9 +182,9 @@ def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEntsog) -> None:
     assert (tmp_path / "outputs" / "flows.csv").exists()
     assert fake.data_calls()[0]["from"] == "2024-01-01"
     before = len(fake.data_calls())
-    fire.Fire(cli, command=[*command, "--period-type", "day"])
+    fire.Fire(cli, command=[*command, "--period-type", "day", "--lookback-days", "1"])
     # On later runs the look-back applies, not --start.
-    assert fake.data_calls()[before]["from"] == "2023-10-05"
+    assert fake.data_calls()[before]["from"] == "2024-01-02"
     with pytest.raises(ValueError, match="--zones do"):
         fire.Fire(cli, command=[*command, "--zones", "ES"])
 
@@ -215,6 +215,14 @@ def test_cli_query_refuses_a_filter_without_value(
 ) -> None:
     """This function checks that a filter without a value is an error, not a query without that filter."""
     with pytest.raises(ValueError, match="pointKey"):
+        fire.Fire(cli, command=["query", "interruptions", "--params", params])
+    assert not fake.calls
+
+
+def test_cli_query_refuses_a_filter_given_twice(cli: Any, fake: FakeEntsog) -> None:
+    """This function checks that a filter given twice is an error, not a query for its last value."""
+    params = "operatorKey=ES-TSO-9001&from=2024-01-01&operatorKey=FR-TSO-9001"
+    with pytest.raises(ValueError, match="operatorKey given more than once"):
         fire.Fire(cli, command=["query", "interruptions", "--params", params])
     assert not fake.calls
 

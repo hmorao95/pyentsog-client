@@ -1518,8 +1518,9 @@ class EntsogClient(BaseClient):
         Filter values the file does not hold are fetched from its first stored
         date, one request range per filter that has any; the rest of the
         selection from ``lookback_days`` before the last stored date (before
-        today, if the file reaches into the future), and the series that end
-        before that day from their own last date (see :meth:`_fetch_late`).
+        today, if the file reaches into the future) but not from before the first
+        one, and the series that end before that day from their own last date
+        (see :meth:`_fetch_late`).
 
         Args:
             path (Path): The stored CSV.
@@ -1535,7 +1536,8 @@ class EntsogClient(BaseClient):
         dates = pd.to_datetime(stored["date"].dropna(), format="ISO8601")
         # Capacities are published ahead; what is revised lies around today.
         first, last = dates.min().normalize(), _newest(dates)
-        start = last - pd.Timedelta(days=lookback_days)
+        # Not before the file begins, or every run would add earlier rows.
+        start = max(min(first, last), last - pd.Timedelta(days=lookback_days))
         origin = str(min(first, start).date())
         held = _held(stored, spec)
         added, rest = _split_added(_asked(options, held), held)
@@ -1600,7 +1602,8 @@ class EntsogClient(BaseClient):
         from ``start`` is written. Later runs re-fetch only from
         ``lookback_days`` before the last stored date, or before today if the
         file reaches into the future (operators revise provisional data for
-        weeks, and capacities are published ahead), then upsert on ``date`` and
+        weeks, and capacities are published ahead), but never from before the
+        file's first date (give a ``start`` for that), then upsert on ``date`` and
         the dataset's keys: new rows are appended and changed values overwrite
         stale ones; stored history is kept. No row is ever deleted, so a value
         that ENTSOG withdraws without a replacement stays. The update is wrapkit's

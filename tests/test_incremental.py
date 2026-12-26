@@ -569,6 +569,35 @@ def test_future_end_keeps_the_present_fresh(
     assert counts(path, "value") == {"5.0": 361 - 20, "102.0": 58, "7.0": 20}
 
 
+def test_look_back_stops_at_the_first_date(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that a second, identical update adds no rows from before the file begins."""
+    path = tmp_path / "flows.csv"
+    client.update_csv(path, "operational", start="2024-12-10", **FLOW)
+    written = path.read_bytes()
+    assert client.update_csv(path, "operational", **FLOW).empty
+    assert path.read_bytes() == written
+    assert fake.data_calls()[-1]["from"] == "2024-12-10"
+    # An earlier start still goes further back.
+    client.update_csv(path, "operational", start="2024-12-01", **FLOW)
+    assert pd.read_csv(path)["date"].min() == "2024-12-01"
+
+
+def test_file_of_future_days_only(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that an update without an end works on a file that begins after today."""
+    today = pd.Timestamp.today().normalize()
+    ahead = [f"{today + pd.Timedelta(days=n):%Y-%m-%d}" for n in (10, 20)]
+    fake.tables["daily"] = [booked("2024-01-01", ahead[1], 5)]
+    path = tmp_path / "capacity.csv"
+    args: dict[str, Any] = {"indicators": "Firm Booked"}
+    client.update_csv(path, "operational", start=ahead[0], end=ahead[0], **args)
+    delta = client.update_csv(path, "operational", **args)
+    assert delta["date"].tolist() == [today]
+
+
 # --------------------------------------------------------------------------- #
 # Hourly and daily files
 # --------------------------------------------------------------------------- #

@@ -44,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
     ```
 
     On the command line, give a `--lookback-days` that reaches back to that day
-    instead of the start. For the Finnish operator (`FI-TSO-0003`) delete and
+    instead of the start. It does not reach behind the first row left in the
+    file: if that is later than the first day you deleted, delete the whole file
+    and fetch it again. For the Finnish operator (`FI-TSO-0003`) delete and
     fetch all rows from 1 January 2021 on, the earliest gas day that ENTSOG was
     still seen to serve on 25 December 2026.
   - Any other tidy extract: fetch it again.
@@ -77,8 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   left as it was, and the message gives the `lookback_days` that completes it,
   counted from the first row in the file. A capacity already in force on the
   `start` of the first run left no row on that day, so if that `start` was
-  earlier than the first row, give a larger `lookback_days` that reaches back to
-  it. The file has to be completed in one run, up to its last gas day: an `end`
+  earlier than the first row, run `update_csv` once with it instead (on the
+  command line, delete the file and fetch it again). The file has to be completed in one run, up to its last gas day: an `end`
   before that raises the same error. A file whose first gas days ENTSOG has
   archived cannot be completed: write a new extract to another file.
 - `update_csv` failed for good on a file that begins before the gas days ENTSOG
@@ -114,7 +116,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   nothing and written only the header, and then asked for a start date for ever.
 - `query --params` dropped a filter without a value, such as `operatorKey=` from
   an unset shell variable, and asked for all of Europe. It is now an error. A
-  separator with nothing after it still changes nothing.
+  separator with nothing after it still changes nothing. A filter given twice, of
+  which only the last value was used, is an error as well: write several values in
+  one filter, separated by commas.
+- A second, identical `update_csv` on a file shorter than the look-back window
+  added rows from before the file's first date and reported them as new: a file
+  begun on 10 December began in September after the next run. The window now stops
+  at the file's first date. The figures were right, so no file has to be fetched
+  again. To add earlier days, give a `start` from Python.
 - The README's examples start in 2023. They started in 2015 and 2020, of which
   ENTSOG has archived at least 2015, so the `update_csv` example stopped with an
   error.

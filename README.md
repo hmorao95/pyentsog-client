@@ -275,24 +275,25 @@ point- and zone-data methods returns a `polars.DataFrame`, with or without
 ### Incremental updates
 
 `update_csv(path, dataset, ...)` keeps a tidy CSV of `operational` or
-`aggregated` data. The first run writes the full extract from `start`; later
-runs re-fetch from `lookback_days` (90 by default) before the last stored date
-(before today, if the file holds capacities published ahead), since operators
-revise provisional values, upsert on `date` and the keys (indicator, point,
-operator and direction; for zone data, zone, operator, direction and adjacent
-system), and leave the file untouched when nothing changed. It returns only the
-new/revised rows. The update is wrapkit's
-`update_frame`: keep the dataset and `period_type` the same on every run, since a
-file of the other dataset or period type raises
+`aggregated` data. The first run writes the full extract from `start`. Operators
+revise provisional values, so later runs re-fetch from `lookback_days` (90 by
+default) before the last stored date (before today, if the file holds capacities
+published ahead), though never from before the file's first date. They upsert on
+`date` and the keys (indicator, point, operator and direction; for zone data,
+zone, operator, direction and adjacent system), and leave the file untouched when
+nothing changed. `update_csv` returns only the new/revised rows. The update is
+wrapkit's `update_frame`: keep the dataset and `period_type` the same on every
+run, since a file of the other dataset or period type raises
 `wrapkit.incremental.SchemaChangeError`.
 `new_observations(existing, dataset, ...)` returns that delta for a DataFrame
 or CSV path without writing anything.
 
 A file with capacities written by version 0.3.0 or earlier holds each value on
 the first gas day of its period only. It raises the same error, and the message
-gives the `lookback_days` that completes it, from the first row in the file; a
-larger one reaches back to an earlier `start`. When ENTSOG has archived the file's
-first gas days it cannot be completed: write a new extract to another file.
+gives the `lookback_days` that completes it, from the first row in the file. If
+the file was begun with an earlier `start`, give that `start` instead. When ENTSOG
+has archived the file's first gas days it cannot be completed: write a new extract
+to another file.
 
 An update overwrites and adds rows but never deletes one. A value that ENTSOG
 withdraws without a replacement, such as a booking that is cut short, stays in the
