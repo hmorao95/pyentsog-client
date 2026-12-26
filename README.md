@@ -473,7 +473,7 @@ The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 
 If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *pyentsog-client* (v0.3.0) [Software].
+> Morão, H. (2026). *pyentsog-client* (v0.4.0) [Software].
 > https://github.com/hmorao95/pyentsog-client
 
 Please also credit the data source in the form ENTSOG's terms require (see
