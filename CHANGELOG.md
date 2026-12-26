@@ -7,6 +7,156 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- Gas days that an operator starts at 05:00 Central European time were dated one
+  day early, in every version so far. This was seen for the Romanian operator
+  (`RO-TSO-0001`) and the Finnish one (`FI-TSO-0003`), in point and zone data: in
+  the winters between January 2021 and February 2023, on single days around a
+  clock change, and in autumn 2025. The days differ from point to point, so no
+  list of them is complete. In the tidy shape each of those days held the value
+  of the next one, the day before them was overwritten and the last of them was
+  missing; a single day asked for alone came back empty. Daily data now carry the
+  day the operator wrote. In the default shape this also moves the records
+  without a value (exemptions) that some other operators start between 03:00 and
+  05:00.
+
+  **Fetch all daily data of these two operators again by 31 December 2026.**
+  ENTSOG removes old data: on 26 December 2026 it still served 1 January 2021 and
+  refused 31 December 2020. January to March 2021 goes first. If the cut follows
+  the calendar year, as those two days suggest, all of 2021 goes at once.
+
+  - A tidy CSV of daily data: keep a copy, delete the rows of both operators from
+    the first gas day that ENTSOG still serves, and fetch them again with this
+    version. An update alone is not enough: it never deletes a row, so a row
+    dated one day early can stay beside the right ones. **Do not delete older
+    rows**, as ENTSOG no longer has them: they stay as they are and may be one
+    day early. The one exception is the day just before: where the first day
+    served starts at 05:00, that row holds its value and has to go too.
+
+    ```python
+    import pandas as pd
+    from pyentsog import EntsogClient
+
+    client = EntsogClient()
+    both = ["RO-TSO-0001", "FI-TSO-0003"]
+    # The arguments of the file's usual update, with these two operators.
+    usual = {"indicators": "Physical Flow", "operators": both}
+    served = "2021-01-01"  # the first gas day that ENTSOG still serves
+    before = "2020-12-31"  # the day before it
+    rows = pd.read_csv("flows.csv", dtype=str, keep_default_na=False)
+    rows.to_csv("flows-copy.csv", index=False)
+
+    # The series that start the first day served at 05:00.
+    first = client.operational_data(start=served, end=served, **usual)
+    hour = first["period_from"].dt.tz_convert("Europe/Brussels").dt.hour
+    keys = ["indicator", "operator_key", "point_key", "direction_key"]
+    early = pd.MultiIndex.from_frame(first.loc[hour.eq(5), keys])
+
+    again = rows["operator_key"].isin(both) & rows["date"].ge(served)
+    again |= rows["date"].eq(before) & pd.MultiIndex.from_frame(rows[keys]).isin(early)
+    rows[~again].to_csv("flows.csv", index=False)
+
+    start = max(served, rows["date"].min())
+    client.update_csv("flows.csv", "operational", start=start, **usual)
+    ```
+
+    For zone data (`"aggregated"`) ask `aggregated_data` for the first day, and
+    put `bz_key` and `adjacent_systems_key` in the place of `point_key`. If the
+    update fails, put the copy back. On the command line, give the update both
+    `--start` and a `--lookback-days` that reaches back to the same day. It does
+    not reach behind the first row left in the file: if that is later than the
+    start, use Python. A file that also holds capacities has to be fetched again
+    as a whole, see below.
+  - Any other tidy extract: fetch it again.
+  - An extract in the default shape: no new request is needed, for any operator.
+    Its **`period_from` column is right in 0.3.0 as well**: the date in it, in
+    Central European time, is the gas day; only `gas_day` is one day early. The
+    one row that can be missing is the first day asked for.
+  - If this version comes too late for you, save the data with 0.3.0. Use
+    `client.query("operationaldatas", ...)`, one month at a time from 1 January
+    2021, and take the gas day from `period_from`: the other methods of 0.3.0
+    leave out a first gas day that starts at 05:00. Once ENTSOG has removed the
+    data, a tidy file cannot be corrected with certainty, since it does not show
+    which days were shifted.
+- Capacities were missing on most gas days, in every version so far. ENTSOG
+  publishes them as records that hold for days, months or years, and the client
+  kept each on the first gas day of its period only: a capacity already in force
+  on `start` was left out altogether, and in the tidy shape the others stood on
+  one day, without a sign that they went on. For the French entry at VIP Pirineos
+  (`FR-TSO-0002ITP-00304entry`) in 2024 the tidy shape had `Firm Technical` on 3
+  of 366 gas days, and `Interruptible Booked` on none. Now
+  - the tidy shape has one row per gas day asked for, for every record that holds
+    on it, and so do `update_csv` and `new_observations`;
+  - the default shape keeps one row per record, and now has the records that were
+    already in force on `start` too. Their `gas_day` is the first day of the
+    period, so it lies before `start`; `period_to` says how long they hold. The
+    command line prints `period_to` as well.
+
+  **Fetch every stored extract with capacities again**, from its first day.
+  `update_csv` does not mix the two forms: a file whose capacities stand on
+  their first gas day only raises `wrapkit.incremental.SchemaChangeError` and is
+  left as it was, and the message gives the `lookback_days` that completes it,
+  counted from the first row in the file. A capacity already in force on the
+  `start` of the first run left no row on that day, so if that `start` was
+  earlier than the first row, run `update_csv` once with it instead (on the
+  command line, delete the file and fetch it again). The file has to be completed in one run, up to its last gas day: an `end`
+  before that raises the same error. A file whose first gas days ENTSOG has
+  archived cannot be completed: write a new extract to another file.
+- `update_csv` failed for good on a file that begins before the gas days ENTSOG
+  still serves (about the last five years), as soon as it was asked for a value
+  the file does not hold: a point or indicator added to the selection, one that
+  never had data, or a closed point that reported again. New in 0.3.0, so an
+  unchanged selection could stop working by upgrading; the points already stored
+  were not refreshed either. The archived months are now left out and a
+  `UserWarning` names them. A `start` you give yourself is still an error when
+  ENTSOG has archived it, and the message now says to give a later one. No file
+  has to be fetched again.
+- With an `end` in the future, which is how to get capacities published ahead,
+  `update_csv` counted its look-back window from the last day booked. Revised
+  flows and new bookings around today were not fetched again, and the next run
+  without an `end` failed with "start is after end". The window now counts from
+  today when the file reaches into the future. **Files updated with an `end` in
+  the future**: run `update_csv` once with a `start` at the oldest date that may
+  have changed.
+- An hourly CSV updated without `period_type` (the default is `"day"`) took in
+  daily totals, and the total of a gas day replaced the hour that starts at
+  midnight UTC; a daily file updated with `period_type="hour"` was mixed in the
+  same way. Such an update now raises `wrapkit.incremental.SchemaChangeError`
+  before any request, as this changelog wrongly said of 0.3.0. **Check the `unit`
+  column of files kept with `update_csv`**: one with both `kWh/h` and `kWh/d` is
+  mixed (for calorific values, look for rows at midnight that do not fit), and
+  has to be deleted and fetched again.
+- `as_polars=True` and Parquet output failed in the default shape whenever an
+  exempted point was among the rows, as for all points of nearly half of the
+  operators: ENTSOG writes an empty text in `isCmpRelevant` for those. The
+  columns `is_cmp_relevant`, `is_cam_relevant` and `is_archived` now have
+  pandas' nullable `boolean` type, with a missing value for an empty text.
+- On the command line, `update-csv` ignored `--start` when a first run had found
+  nothing and written only the header, and then asked for a start date for ever.
+- `query --params` dropped a filter without a value, such as `operatorKey=` from
+  an unset shell variable, and asked for all of Europe. It is now an error. A
+  separator with nothing after it still changes nothing. A filter given twice, of
+  which only the last value was used, is an error as well: write several values in
+  one filter, separated by commas.
+- On the command line `--start 2026.10` and `--end 2026.10` were read as January
+  2026, as the 0 at the end was lost; `2026-10`, as the documentation writes it,
+  was right. **Fetch files again whose month was typed with a dot and ends in
+  10.**
+- A second, identical `update_csv` on a file shorter than the look-back window
+  added rows from before the file's first date and reported them as new: a file
+  begun on 10 December began in September after the next run. The window now stops
+  at the file's first date. The figures were right, so no file has to be fetched
+  again. To add earlier days, give a `start` from Python.
+- The README's examples start in 2023. They started in 2015 and 2020, of which
+  ENTSOG has archived at least 2015, so the `update_csv` example stopped with an
+  error.
+
+### Changed
+
+- The lock file for development has wrapkit 0.11.8. The requirement stays
+  `wrapkit>=0.11,<0.12`.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

@@ -15,7 +15,11 @@ from wrapkit.incremental import (
     key_strings,  # For comparing stored and fetched series
 )
 
-from pyentsog.frames import _point_direction  # For building point-direction keys
+from pyentsog.frames import (
+    _GAS_DAY_START,  # For the gas day version 0.3.0 gave a period
+    _ONE_DAY,  # For telling records that hold for several gas days
+    _point_direction,  # For building point-direction keys
+)
 from pyentsog.indicators import _indicator  # For the API's spelling of an indicator
 from pyentsog.parsing import (
     _as_list,  # For filter values as lists
@@ -98,6 +102,20 @@ def _stored_rows(path: Path, spec: Dataset) -> pd.DataFrame | None:
         )
         raise SchemaChangeError(msg)
     return stored
+
+
+def _newest(dates: pd.Series[Any]) -> pd.Timestamp:
+    """
+    This function returns the day the look-back window counts from.
+
+    Args:
+        dates (pd.Series[Any]): The stored dates.
+
+    Returns:
+        pd.Timestamp: The last stored date, or today if that is earlier.
+    """
+    last: pd.Timestamp = dates.max().normalize()
+    return min(last, pd.Timestamp.today().normalize())
 
 
 def _filter_values(frame: pd.DataFrame, spec: Dataset) -> dict[str, pd.Series[Any]]:
@@ -324,6 +342,100 @@ def _quiet(late: pd.DataFrame, found: pd.DataFrame, keys: Sequence[str]) -> list
         for name, last in zip(_names(late, keys), late["date"], strict=True)
         if name not in newest or newest[name] <= last
     ]
+
+
+def _refuse_other_period(path: Path, stored: pd.DataFrame, period_type: str) -> None:
+    """
+    This function stops an update that would mix hours and gas days in one file.
+
+    Both have the same columns, and a gas day is stored as midnight, which is
+    also the start of an hour: a day's total would replace that hour.
+
+    Args:
+        path (Path): The stored CSV.
+        stored (pd.DataFrame): Its rows, read as text.
+        period_type (str): The period type asked for.
+
+    Raises:
+        SchemaChangeError: If the file holds the other period type.
+    """
+    dates = pd.to_datetime(stored["date"].dropna(), format="ISO8601")
+    held = "hour" if (dates != dates.dt.normalize()).any() else "day"
+    if period_type in {"day", "hour"} and period_type != held:
+        msg = (
+            f"{path} holds period_type='{held}' and this update asks for "
+            f"'{period_type}'. It was left as it was: give period_type='{held}' "
+            f"(on the command line, --period-type {held}), or write to another file."
+        )
+        raise SchemaChangeError(msg)
+
+
+def _refuse_first_days(
+    path: Path,
+    stored: pd.DataFrame,
+    records: pd.DataFrame,
+    spec: Dataset,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    *,
+    archived: bool,
+) -> None:
+    """
+    This function stops an update of a file that holds capacities on their first gas day only.
+
+    Versions up to 0.3.0 wrote a record that holds for months as one row, on
+    the first day of its period. Rows for every gas day of the look-back window
+    would not fit among those. Such a file has the first day of a period, but
+    not the second. An update that fetches every gas day of the file may go on.
+
+    Args:
+        path (Path): The stored CSV.
+        stored (pd.DataFrame): Its rows, read as text.
+        records (pd.DataFrame): The records fetched, in the default shape.
+        spec (Dataset): The dataset.
+        start (pd.Timestamp): The first gas day fetched.
+        end (pd.Timestamp): The last gas day fetched.
+        archived (bool): Whether earlier gas days were asked for and refused.
+
+    Raises:
+        SchemaChangeError: If the file is of that kind.
+    """
+    dates = pd.to_datetime(stored["date"], format="ISO8601")
+    first, last = dates.min().normalize(), dates.max().normalize()
+    if start <= first and end >= last:
+        return
+    several = records["period_to"] - records["period_from"] > _ONE_DAY
+    long = records[several & records["value"].notna()]
+    # The gas day those versions gave a period, from the clock the API writes.
+    begin = long["period_from"].dt.tz_convert("CET").dt.tz_localize(None)
+    begin = (begin - _GAS_DAY_START).dt.normalize()
+    day = pd.Timedelta(days=1)
+    near = dates.isin([*begin, *(begin + day)])
+    held = set(zip(dates[near], _names(stored[near], spec.keys), strict=True))
+    old = {
+        name: on
+        for name, on in zip(_names(long, spec.keys), begin, strict=True)
+        if on < last and (on, name) in held and (on + day, name) not in held
+    }
+    if old:
+        back = max((_newest(dates) - first).days, 0)
+        way = (
+            f"To complete it, run update_csv once with lookback_days={back}, no start "
+            f"and an end of {last.date()} or later (on the command line, with "
+            f"--lookback-days {back}; no end means today), or delete the file and "
+            "fetch it again."
+        )
+        if archived:
+            way = (
+                "It cannot be completed, as ENTSOG has archived its first gas days: "
+                "write a new extract to another file."
+            )
+        msg = (
+            f"{path} holds {_some([*old])} on the first gas day only, as versions up "
+            "to 0.3.0 wrote a value that holds for longer. It was left as it was, "
+            f"since rows for every gas day would not fit among those. {way}"
+        )
+        raise SchemaChangeError(msg)
 
 
 def _some(names: list[str]) -> str:

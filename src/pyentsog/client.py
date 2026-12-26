@@ -56,12 +56,13 @@ Example:
 Command line:
     pyentsog-client interconnections --from-zone ES --to-zone FR
     pyentsog-client physical-flows --start 2024-01 --point-directions ES-TSO-0006ITP-00304exit
-    pyentsog-client update-csv flows.csv operational --indicators "Physical Flow" --start 2020
+    pyentsog-client update-csv flows.csv operational --indicators "Physical Flow" --start 2023
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import re  # For endpoint names and HTML error pages
+import warnings  # For telling the user about archived gas days
 from collections.abc import Iterator  # For filters given as iterators
 from pathlib import Path  # For the output paths
 from typing import (
@@ -94,6 +95,7 @@ from pyentsog.frames import (
     _ZONE_COLUMNS,  # For the curated zone columns
     _data_frame,  # For typing time-series rows
     _keep,  # For keeping the curated columns
+    _last_gas_day,  # For the last gas day a record holds
     _point_direction,  # For building point-direction keys
     _to_tidy,  # For the tidy shape
 )
@@ -103,7 +105,11 @@ from pyentsog.incremental import (
     _held,  # For the filter values an extract holds
     _late_filters,  # For asking for late series alone
     _late_series,  # For stored series that end before the look-back window
+    _names,  # For naming series in a warning
+    _newest,  # For the date the look-back window counts from
     _quiet,  # For late series without newer rows
+    _refuse_first_days,  # For files that hold capacities on their first day only
+    _refuse_other_period,  # For files of the other period type
     _some,  # For naming a few series in the log
     _split_added,  # For telling added filter values from stored ones
     _split_ended,  # For leaving out series that ended long ago
@@ -124,6 +130,7 @@ from pyentsog.parsing import (
     _direction,  # For validating a flow direction
     _filter,  # For refusing empty filters
     _frame,  # For building frames from rows
+    _is_archived,  # For spotting gas days the platform has archived
     _is_many,  # For telling several filter values from one
     _is_no_data,  # For spotting no-data answers
     _iso_day,  # For the API's date format
@@ -250,6 +257,10 @@ def _error_text(resp: requests.Response) -> str:
     return str(body)[:200]
 
 
+class _ArchivedError(RuntimeError):
+    """This class is the error for a request that starts before the gas days ENTSOG still serves."""
+
+
 # --------------------------------------------------------------------------- #
 # Client
 # --------------------------------------------------------------------------- #
@@ -361,7 +372,8 @@ class EntsogClient(BaseClient):
             label (str): The endpoint.
 
         Raises:
-            RuntimeError: If the API answers with an HTTP error.
+            _ArchivedError: If the gas days asked for are archived.
+            RuntimeError: If the API answers with another HTTP error.
         """
         if resp.status_code < 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
             return
@@ -374,6 +386,9 @@ class EntsogClient(BaseClient):
         msg = f"ENTSOG API error (HTTP {resp.status_code}) for {label}: {_error_text(resp)}"
         if resp.status_code == 500:  # ruff: ignore[magic-value-comparison] - the "query too heavy" page
             msg += " (narrow the query: point directions, a shorter range, fewer indicators)"
+        if _is_archived(body):
+            msg += " (ENTSOG no longer serves these gas days: give a later start)"
+            raise _ArchivedError(msg)
         raise RuntimeError(msg)
 
     def _request(
@@ -735,13 +750,15 @@ class EntsogClient(BaseClient):
         start: str | dt.date,
         end: str | dt.date | None,
         period_type: str,
+        *,
+        tidy: bool,
     ) -> pd.DataFrame:
         """
         This method fetches a time series in month chunks and types it.
 
         Daily ``to`` is inclusive, hourly ``to`` exclusive, so hourly chunks
         ask for one day more. Rows repeated across chunks are dropped (by
-        ``id``) and rows outside the requested gas days are cut.
+        ``id``) and so are records that hold on none of the requested gas days.
 
         Args:
             spec (Dataset): The dataset.
@@ -749,9 +766,11 @@ class EntsogClient(BaseClient):
             start (str | dt.date): Inclusive first period.
             end (str | dt.date | None): Inclusive last period; today if ``None``.
             period_type (str): ``day`` or ``hour``.
+            tidy (bool): Return the tidy long shape.
 
         Returns:
-            pd.DataFrame: The typed rows (see :func:`_data_frame`).
+            pd.DataFrame: The typed rows (see :func:`_data_frame`), or their
+            tidy shape (see :func:`_to_tidy`).
         """
         first, last = _days(start, end)
         chunks = _month_chunks(first, last, self.chunk_months)
@@ -783,12 +802,14 @@ class EntsogClient(BaseClient):
                 high.date(),
                 fresh,
             )
-        frame = _data_frame(rows, spec)
-        inside = frame["gas_day"].between(first, last) | frame["gas_day"].isna()
-        frame = frame[inside].reset_index(drop=True)
+        frame = _data_frame(rows, spec, period_type)
+        inside = (frame["gas_day"] <= last) & (_last_gas_day(frame) >= first)
+        frame = frame[inside | frame["gas_day"].isna()].reset_index(drop=True)
         _log.info(
             "%s: fetched %d rows in %d chunk(s)", spec.key, len(frame), len(chunks)
         )
+        if tidy:
+            return _to_tidy(frame, spec, period_type, first, last)
         return frame
 
     @staticmethod
@@ -904,6 +925,11 @@ class EntsogClient(BaseClient):
         ``direction_key``, ``value`` and ``unit``, without the empty records;
         ``date`` is the gas day, or for hourly data the hour's start in UTC.
 
+        A capacity record holds for days, months or years. The default frame
+        keeps it as one row that holds from ``gas_day`` up to ``period_to``, so
+        one already in force on ``start`` has an earlier ``gas_day``. The tidy
+        shape has it on every gas day from ``start`` to ``end`` that it holds.
+
         Args:
             indicators (str | Iterable[str]): One or more of
                 :data:`INDICATORS` (any case).
@@ -932,9 +958,7 @@ class EntsogClient(BaseClient):
         params = self._point_params(
             indicators, point_directions, points, operators, direction
         )
-        frame = self._series(spec, params, start, end, period_type)
-        if tidy:
-            frame = _to_tidy(frame, spec, period_type)
+        frame = self._series(spec, params, start, end, period_type, tidy=tidy)
         return _to_polars(frame, _DIST) if as_polars else frame
 
     @overload
@@ -1061,7 +1085,9 @@ class EntsogClient(BaseClient):
         This method fetches daily firm and interruptible capacities by point, operator and direction.
 
         :meth:`operational_data` for the technical, booked and available
-        capacities (:data:`CAPACITY_INDICATORS`), in ``kWh/d``.
+        capacities (:data:`CAPACITY_INDICATORS`), in ``kWh/d``. By default a
+        row is a record that holds from ``gas_day`` up to ``period_to``;
+        ``tidy=True`` gives one row per gas day.
 
         Args:
             start (str | dt.date): Inclusive first gas day or period.
@@ -1191,9 +1217,7 @@ class EntsogClient(BaseClient):
                 params.append((name, ",".join(values)))
         if (way := _direction(direction)) is not None:
             params.append(("directionKey", way))
-        frame = self._series(spec, params, start, end, "day")
-        if tidy:
-            frame = _to_tidy(frame, spec, "day")
+        frame = self._series(spec, params, start, end, "day", tidy=tidy)
         return _to_polars(frame, _DIST) if as_polars else frame
 
     def _fetch(self, dataset: str, kwargs: Mapping[str, Any]) -> pd.DataFrame:
@@ -1343,8 +1367,68 @@ class EntsogClient(BaseClient):
         )
         return new
 
+    def _fetch_for(
+        self,
+        path: Path,
+        spec: Dataset,
+        stored: pd.DataFrame,
+        options: Mapping[str, Any],
+        series: str | None = None,
+    ) -> pd.DataFrame:
+        """
+        This method fetches the tidy rows an update compares with a stored file.
+
+        ENTSOG archives gas days older than about five years and refuses a
+        request that starts among them. With ``series`` the months refused are
+        left out and a ``UserWarning`` says so; without it (a ``start`` the
+        user gave) the error stands.
+
+        A file that holds capacities on the first day of their period only, as
+        versions up to 0.3.0 wrote them, is refused (see
+        :func:`_refuse_first_days`).
+
+        Args:
+            path (Path): The stored CSV.
+            spec (Dataset): Its dataset.
+            stored (pd.DataFrame): Its rows, read as text.
+            options (Mapping[str, Any]): Arguments of the dataset's method,
+                with ``start``.
+            series (str | None): What is fetched, for the warning.
+
+        Returns:
+            pd.DataFrame: The tidy rows.
+
+        Raises:
+            _ArchivedError: If every month is archived, or the first one when
+                ``series`` is not given.
+        """
+        asked, last = _days(options["start"], options.get("end"))
+        first = asked
+        while True:
+            whole = {**options, "start": _iso_day(first), "tidy": False}
+            try:
+                records = self._fetch(spec.key, whole)
+                break
+            except _ArchivedError:
+                first += pd.offsets.MonthBegin(1)
+                if series is None or first > last:
+                    raise
+        archived = first > asked
+        _refuse_first_days(path, stored, records, spec, first, last, archived=archived)
+        if archived:
+            until = first - pd.Timedelta(days=1)
+            msg = (
+                f"ENTSOG refused the months before {first.date()} as archived, so "
+                f"{path} gets no rows from {asked.date()} to {until.date()} ({series})."
+            )
+            inside = str(Path(__file__).parent)
+            warnings.warn(msg, UserWarning, skip_file_prefixes=(inside,))
+        period_type = options.get("period_type", "day")
+        return _to_tidy(records, spec, period_type, first, last)
+
     def _fetch_late(
         self,
+        path: Path,
         spec: Dataset,
         stored: pd.DataFrame,
         recent: pd.DataFrame,
@@ -1361,6 +1445,7 @@ class EntsogClient(BaseClient):
         of it.
 
         Args:
+            path (Path): The stored CSV.
             spec (Dataset): The dataset.
             stored (pd.DataFrame): The rows of the file, read as text.
             recent (pd.DataFrame): The rows fetched for the window.
@@ -1400,7 +1485,13 @@ class EntsogClient(BaseClient):
                 since,
             )
             narrowed = _late_filters(batch, spec, asked)
-            found = self._fetch(spec.key, {**options, **narrowed, "start": since})
+            found = self._fetch_for(
+                path,
+                spec,
+                stored,
+                {**options, **narrowed, "start": since},
+                _some(_names(batch, spec.keys)),
+            )
             if quiet := _quiet(batch, found, spec.keys):
                 _log.info(
                     "%s: no newer rows for %d series (%s) from %s on. Updates "
@@ -1426,9 +1517,10 @@ class EntsogClient(BaseClient):
 
         Filter values the file does not hold are fetched from its first stored
         date, one request range per filter that has any; the rest of the
-        selection from ``lookback_days`` before the last stored date, and the
-        series that end before that day from their own last date (see
-        :meth:`_fetch_late`).
+        selection from ``lookback_days`` before the last stored date (before
+        today, if the file reaches into the future) but not from before the first
+        one, and the series that end before that day from their own last date
+        (see :meth:`_fetch_late`).
 
         Args:
             path (Path): The stored CSV.
@@ -1442,8 +1534,10 @@ class EntsogClient(BaseClient):
             pd.DataFrame: The tidy rows.
         """
         dates = pd.to_datetime(stored["date"].dropna(), format="ISO8601")
-        first, last = dates.min().normalize(), dates.max().normalize()
-        start = last - pd.Timedelta(days=lookback_days)
+        # Capacities are published ahead; what is revised lies around today.
+        first, last = dates.min().normalize(), _newest(dates)
+        # Not before the file begins, or every run would add earlier rows.
+        start = max(min(first, last), last - pd.Timedelta(days=lookback_days))
         origin = str(min(first, start).date())
         held = _held(stored, spec)
         added, rest = _split_added(_asked(options, held), held)
@@ -1457,7 +1551,13 @@ class EntsogClient(BaseClient):
                 names,
                 origin,
             )
-            history = self._fetch(spec.key, {**options, **narrowed, "start": origin})
+            history = self._fetch_for(
+                path,
+                spec,
+                stored,
+                {**options, **narrowed, "start": origin},
+                f"{name} {names}",
+            )
             got = _held(history, spec)[name]
             if absent := [v for v in values if v.casefold() not in got]:
                 _log.warning(
@@ -1471,14 +1571,20 @@ class EntsogClient(BaseClient):
                 )
             frames.append(history)
         if rest is not None:
-            recent = self._fetch(
-                spec.key, {**options, **rest, "start": str(start.date())}
+            recent = self._fetch_for(
+                path,
+                spec,
+                stored,
+                {**options, **rest, "start": str(start.date())},
+                "the look-back window",
             )
             _warn_new_series(
                 path, stored, recent, spec.keys, first=first, start=start, last=last
             )
             frames.append(recent)
-            frames += self._fetch_late(spec, stored, recent, {**options, **rest}, start)
+            frames += self._fetch_late(
+                path, spec, stored, recent, {**options, **rest}, start
+            )
         filled = [frame for frame in frames if not frame.empty]
         return pd.concat(filled, ignore_index=True) if filled else frames[0]
 
@@ -1494,13 +1600,16 @@ class EntsogClient(BaseClient):
 
         The CSV always holds the tidy shape. On the first run the full extract
         from ``start`` is written. Later runs re-fetch only from
-        ``lookback_days`` before the last stored date (operators revise
-        provisional data for weeks), then upsert on ``date`` and the dataset's
-        keys: new rows are appended and changed values overwrite stale ones;
-        stored history is kept. The update is wrapkit's ``update_frame``, so
-        the file has the same bytes on every run, and a stored file with other
-        columns (another dataset) raises
-        ``wrapkit.incremental.SchemaChangeError``.
+        ``lookback_days`` before the last stored date, or before today if the
+        file reaches into the future (operators revise provisional data for
+        weeks, and capacities are published ahead), but never from before the
+        file's first date (give a ``start`` for that), then upsert on ``date`` and
+        the dataset's keys: new rows are appended and changed values overwrite
+        stale ones; stored history is kept. No row is ever deleted, so a value
+        that ENTSOG withdraws without a replacement stays. The update is wrapkit's
+        ``update_frame``, so the file has the same bytes on every run, and a
+        stored file with other columns (another dataset) or of the other
+        ``period_type`` raises ``wrapkit.incremental.SchemaChangeError``.
 
         A value of ``indicators``, ``point_directions``, ``points``,
         ``zones``, ``operators``, ``direction`` or ``adjacent_systems`` that
@@ -1509,12 +1618,18 @@ class EntsogClient(BaseClient):
         run; a log warning says so. When another change of the filters brings
         in series the file does not hold (``countries``, a filter left out),
         only their rows of the look-back window are fetched and a
-        ``UserWarning`` says how to add the earlier ones.
+        ``UserWarning`` says how to add the earlier ones. Gas days that ENTSOG
+        has archived since are left out, with a ``UserWarning``.
 
         A series whose own last date is before the window (an operator that
         reports late) is read again from that date. One that ended more than a
         year before the window is read again only when the window holds new
         rows of it; until then an info line in the log names it.
+
+        A file that holds capacities on the first gas day of their period only,
+        as versions up to 0.3.0 wrote them, raises
+        ``wrapkit.incremental.SchemaChangeError``; the message says how to
+        complete it.
 
         Args:
             path (str | Path): CSV to create or update in place.
@@ -1530,7 +1645,8 @@ class EntsogClient(BaseClient):
             was already up to date.
 
         Raises:
-            ValueError: If the file does not exist yet and no ``start`` is given.
+            ValueError: If the file does not exist or holds no rows yet and no
+                ``start`` is given.
         """
         path = Path(path)
         spec = _dataset(dataset)
@@ -1540,14 +1656,18 @@ class EntsogClient(BaseClient):
             name: list(value) if isinstance(value, Iterator) else value
             for name, value in {**kwargs, "tidy": True}.items()
         }
-        if "start" in options:
+        stored = _stored_rows(path, spec)
+        if stored is None:
+            if "start" not in options:
+                msg = f"{path} holds no rows yet: give a start date for the first run."
+                raise ValueError(msg)
             fresh = self._fetch(spec.key, options)
         else:
-            stored = _stored_rows(path, spec)
-            if stored is None:
-                msg = f"{path} does not exist yet: give a start date for the first run."
-                raise ValueError(msg)
-            fresh = self._fetch_update(path, spec, stored, options, lookback_days)
+            _refuse_other_period(path, stored, str(options.get("period_type", "day")))
+            if "start" in options:
+                fresh = self._fetch_for(path, spec, stored, options)
+            else:
+                fresh = self._fetch_update(path, spec, stored, options, lookback_days)
         # wrapkit's update_frame reads the stored rows, picks the new and
         # revised ones (``value`` or ``unit`` changed), upserts them and writes
         # the file with the same bytes on every run. The tidy shape sorts by

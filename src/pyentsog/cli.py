@@ -11,7 +11,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import io  # For spotting text streams to reconfigure
 import re  # For splitting multi-value arguments
 import sys  # For the standard streams
-from pathlib import Path  # For checking whether the CSV exists
+from pathlib import Path  # For the CSV to update
 from typing import TYPE_CHECKING, Any  # For type-only imports and loose options
 from urllib.parse import parse_qsl  # For reading the query command's filters
 
@@ -29,6 +29,7 @@ from wrapkit.log import configure_logging  # For the CLI's console and file logg
 
 from pyentsog.client import EntsogClient, _log  # For the client and the package logger
 from pyentsog.frames import _INTERCONNECTION_COLUMNS  # For the interconnection columns
+from pyentsog.incremental import _stored_rows  # For telling a first run from an update
 from pyentsog.indicators import (
     CAPACITY_INDICATORS,  # For the default capacity indicators
 )
@@ -54,9 +55,11 @@ _CLI_HANDLER_FLAG = "_pyentsog_cli_handler"
 _BOOL_FLAGS = ("tidy", "full", "has_data")
 
 # CLI arguments kept as typed: python-fire would read ``ES,FR`` as a tuple and
-# ``ITP-00304`` could look like arithmetic. Several values are separated by
-# ``;`` or ``,``.
+# ``ITP-00304`` could look like arithmetic, and the month ``2026.10`` would become
+# the number 2026.1. Several values are separated by ``;`` or ``,``.
 _RAW_TEXT_ARGS = (
+    "start",
+    "end",
     "dataset",
     "endpoint",
     "params",
@@ -489,10 +492,26 @@ class _Cli:
 
         Returns:
             str: The table, or a status line when ``out`` is used.
+
+        Raises:
+            ValueError: If a filter has no value or is given twice.
         """
-        options = dict(
-            parse_qsl(str(params or "").replace(";", "&"), strict_parsing=False)
-        )
+        pairs = [p for p in re.split(r"[&;]", str(params or "")) if p.strip()]
+        given = parse_qsl("&".join(pairs), keep_blank_values=True)
+        options = dict(given)
+        names = [name for name, _ in given]
+        if twice := sorted({name for name in names if names.count(name) > 1}):
+            msg = (
+                f"{', '.join(twice)} given more than once in --params; write "
+                "several values in one, separated by commas (operatorKey=A,B)."
+            )
+            raise ValueError(msg)
+        if empty := [name for name, value in options.items() if not value.strip()]:
+            msg = (
+                f"No value for {', '.join(empty)} in --params; leave a filter out "
+                "to query without it."
+            )
+            raise ValueError(msg)
         return self._show(self._client.query(endpoint, options, max_rows), out)
 
     def update_csv(
@@ -553,7 +572,7 @@ class _Cli:
             msg = f"{flags} do(es) not apply to the {spec.key} dataset."
             raise ValueError(msg)
         path = resolve_out(path)
-        if start and not Path(path).exists():
+        if start and _stored_rows(Path(path), spec) is None:
             kwargs["start"] = as_text(start)
         changed = self._client.update_csv(
             path, spec.key, lookback_days=lookback_days, **kwargs

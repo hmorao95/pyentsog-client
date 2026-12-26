@@ -182,11 +182,66 @@ def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEntsog) -> None:
     assert (tmp_path / "outputs" / "flows.csv").exists()
     assert fake.data_calls()[0]["from"] == "2024-01-01"
     before = len(fake.data_calls())
-    fire.Fire(cli, command=[*command, "--period-type", "day"])
+    fire.Fire(cli, command=[*command, "--period-type", "day", "--lookback-days", "1"])
     # On later runs the look-back applies, not --start.
-    assert fake.data_calls()[before]["from"] == "2023-10-05"
+    assert fake.data_calls()[before]["from"] == "2024-01-02"
     with pytest.raises(ValueError, match="--zones do"):
         fire.Fire(cli, command=[*command, "--zones", "ES"])
+
+
+def test_cli_update_csv_after_an_empty_first_run(cli: Any, fake: FakeEntsog) -> None:
+    """This function checks that --start still counts when the first run found nothing and wrote only a header."""
+    command = [
+        "update-csv",
+        "flows.csv",
+        "operational",
+        "--indicators",
+        "Physical Flow",
+        "--start",
+        "2024-01-01",
+    ]
+    rows, fake.tables["daily"] = fake.tables["daily"], []
+    assert fire.Fire(cli, command=command).startswith("Wrote 0 new/revised rows")
+    fake.tables["daily"] = rows
+    assert fire.Fire(cli, command=command).startswith("Wrote 6 new/revised rows")
+    assert fake.data_calls()[-1]["from"] >= "2024-01-01"
+
+
+@pytest.mark.parametrize(
+    "params", ["pointKey=&from=2024-01-01", "from=2024-01-01;pointKey", "pointKey= "]
+)
+def test_cli_query_refuses_a_filter_without_value(
+    cli: Any, fake: FakeEntsog, params: str
+) -> None:
+    """This function checks that a filter without a value is an error, not a query without that filter."""
+    with pytest.raises(ValueError, match="pointKey"):
+        fire.Fire(cli, command=["query", "interruptions", "--params", params])
+    assert not fake.calls
+
+
+def test_cli_month_written_with_a_dot(cli: Any, fake: FakeEntsog) -> None:
+    """This function checks that --start and --end keep the 0 of a month such as 2023.10."""
+    for month in ("2023-10", "2023.10"):
+        command = ["physical-flows", "--start", month, "--end", month]
+        fire.Fire(cli, command=command)
+    dash, dot = fake.data_calls()
+    assert dot == dash
+    assert (dash["from"], dash["to"]) == ("2023-10-01", "2023-10-31")
+
+
+def test_cli_query_refuses_a_filter_given_twice(cli: Any, fake: FakeEntsog) -> None:
+    """This function checks that a filter given twice is an error, not a query for its last value."""
+    params = "operatorKey=ES-TSO-9001&from=2024-01-01&operatorKey=FR-TSO-9001"
+    with pytest.raises(ValueError, match="operatorKey given more than once"):
+        fire.Fire(cli, command=["query", "interruptions", "--params", params])
+    assert not fake.calls
+
+
+def test_cli_query_ignores_a_trailing_separator(cli: Any, fake: FakeEntsog) -> None:
+    """This function checks that a separator with nothing after it changes nothing."""
+    params = "pointKey=ITP-90001&;"
+    fire.Fire(cli, command=["query", "interruptions", "--params", params])
+    assert fake.calls[-1][1]["pointKey"] == "ITP-90001"
 
 
 def test_split_and_period() -> None:

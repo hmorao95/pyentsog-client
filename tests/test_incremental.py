@@ -9,7 +9,13 @@ import pandas as pd  # For the made-up days and reading the CSV
 import pytest  # For fixtures, expected errors and warnings
 from wrapkit.incremental import SchemaChangeError  # For a file of another dataset
 
-from fakes import FakeEntsog, fixture_rows  # For the fake service and its rows
+from fakes import (
+    ArchiveSession,  # For a service that has archived the first gas days
+    FakeEntsog,  # For the fake service
+    fixture_rows,  # For the rows of a fixture
+    record,  # For made-up daily records
+    session_client,  # For a client on that service
+)
 from pyentsog import EntsogClient  # For the client type hints
 
 ONE = "ES-TSO-9001ITP-90001exit"
@@ -336,3 +342,305 @@ def test_point_closed_years_ago(
     fake.tables["daily"] = [*open_rows, *old]
     client.update_csv(path, "operational", **FLOW)
     assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": len(old)}
+
+
+# --------------------------------------------------------------------------- #
+# Capacities, which hold for several gas days
+# --------------------------------------------------------------------------- #
+CAPACITY: dict[str, Any] = {"indicators": "Firm Booked", "end": "2024-12-31"}
+
+
+def booked(first: str, end: str, value: int, **fields: Any) -> dict[str, Any]:
+    """This function returns a made-up booked capacity of the French entry point."""
+    return record(first, end, value, indicator="Firm Booked", **fields)
+
+
+def test_revised_capacity(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that a period split by a new booking is revised on the days that changed."""
+    path = tmp_path / "capacity.csv"
+    fake.tables["daily"] = [
+        booked("2023-10-01", "2024-10-01", 5),
+        booked("2024-10-01", "2025-10-01", 7),
+    ]
+    client.update_csv(path, "operational", start="2024", **CAPACITY)
+    assert counts(path, "value") == {"5.0": 274, "7.0": 92}
+    assert client.update_csv(path, "operational", **CAPACITY).empty
+    fake.tables["daily"][1:] = [
+        booked("2024-10-01", "2024-12-30", 7),
+        booked("2024-12-30", "2025-10-01", 9),
+    ]
+    delta = client.update_csv(path, "operational", **CAPACITY)
+    assert delta["date"].dt.day.tolist() == [30, 31]
+    assert counts(path, "value") == {"5.0": 274, "7.0": 90, "9.0": 2}
+
+
+@pytest.fixture
+def first_days(fake: FakeEntsog, tmp_path: Path) -> Path:
+    """This function returns a CSV as version 0.3.0 wrote it: each period on its first gas day only."""
+    fake.tables["daily"] = [
+        booked("2024-01-01", "2024-04-01", 5),
+        booked("2024-04-01", "2024-10-10", 6),
+        booked("2024-10-10", "2025-10-01", 7),
+        booked("2024-12-31", "2025-01-01", 3, pointKey="ITP-90002"),
+    ]
+    path = tmp_path / "capacity.csv"
+    stored = pd.DataFrame(
+        {
+            "date": ["2024-01-01", "2024-04-01", "2024-10-10", "2024-12-31"],
+            "indicator": "Firm Booked",
+            "point_key": ["ITP-90001"] * 3 + ["ITP-90002"],
+            "point_label": "VIP NORTE",
+            "operator_key": "FR-TSO-9001",
+            "operator_label": "Alfagas",
+            "direction_key": "entry",
+            "value": [5.0, 6.0, 7.0, 3.0],
+            "unit": "kWh/d",
+        }
+    )
+    stored.to_csv(path, index=False, lineterminator="\n")
+    return path
+
+
+def test_file_with_first_days_only(client: EntsogClient, first_days: Path) -> None:
+    """This function checks that a file of version 0.3.0 is not mixed with daily rows, and how to complete it."""
+    written = first_days.read_bytes()
+    later: dict[str, Any] = {**CAPACITY, "start": "2024-06"}
+    for args in (CAPACITY, later):
+        with pytest.raises(SchemaChangeError, match="first gas day only") as caught:
+            client.update_csv(first_days, "operational", **args)
+        assert "lookback_days=365" in str(caught.value)
+        assert first_days.read_bytes() == written
+    client.update_csv(first_days, "operational", lookback_days=365, **CAPACITY)
+    assert counts(first_days, "value") == {"5.0": 91, "6.0": 192, "7.0": 83, "3.0": 1}
+    # Complete now, so the next run is an ordinary one.
+    assert client.update_csv(first_days, "operational", **CAPACITY).empty
+
+
+def test_first_days_only_completed_from_the_start(
+    client: EntsogClient, first_days: Path
+) -> None:
+    """This function checks that a start at the file's first day completes a file of version 0.3.0."""
+    client.update_csv(first_days, "operational", start="2024", **CAPACITY)
+    assert counts(first_days, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 1}
+
+
+def test_first_days_only_not_completed_in_part(
+    client: EntsogClient, first_days: Path
+) -> None:
+    """This function checks that an update that ends before the last stored day does not complete half of a file of version 0.3.0."""
+    written = first_days.read_bytes()
+    args: dict[str, Any] = {"indicators": "Firm Booked", "end": "2024-06-30"}
+    for more in ({"start": "2024"}, {"lookback_days": 365}):
+        with pytest.raises(SchemaChangeError, match="an end of 2024-12-31 or later"):
+            client.update_csv(first_days, "operational", **args, **more)
+        assert first_days.read_bytes() == written
+
+
+# --------------------------------------------------------------------------- #
+# Gas days that ENTSOG has archived
+# --------------------------------------------------------------------------- #
+def test_first_days_only_older_than_the_service(
+    fake: FakeEntsog, first_days: Path
+) -> None:
+    """This function checks that a file of version 0.3.0 is not completed in part when its first gas days are archived."""
+    client = session_client(ArchiveSession(fake, "2024-06-01"))
+    written = first_days.read_bytes()
+    with pytest.raises(SchemaChangeError, match="lookback_days=365"):
+        client.update_csv(first_days, "operational", **CAPACITY)
+    with pytest.raises(SchemaChangeError, match="another file") as caught:
+        client.update_csv(first_days, "operational", lookback_days=365, **CAPACITY)
+    assert "lookback_days" not in str(caught.value)
+    assert first_days.read_bytes() == written
+
+
+def test_added_point_in_a_file_older_than_the_service(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that an added point gets the gas days still served, and the stored one stays current."""
+    path = tmp_path / "flows.csv"
+    args: dict[str, Any] = {"indicators": "Physical Flow", "end": "2024-12-20"}
+    client.update_csv(path, "operational", start="2024", point_directions=[ONE], **args)
+    monkeypatch.undo()
+    later = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.warns(UserWarning, match="as archived") as caught:
+        later.update_csv(path, "operational", point_directions=[ONE, TWO], **FLOW)
+    assert len(caught) == 1
+    text = str(caught[0].message)
+    assert "from 2024-01-01 to 2024-03-31" in text
+    assert "ITP-90002" in text
+    assert Path(caught[0].filename).name == "test_incremental.py"
+    assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 275}
+
+
+def test_value_without_data_in_a_file_older_than_the_service(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that an indicator without data does not stop the updates of an old file."""
+    path = tmp_path / "flows.csv"
+    args: dict[str, Any] = {
+        "indicators": ["Physical Flow", "Allocation"],
+        "point_directions": [ONE],
+    }
+    client.update_csv(path, "operational", start="2024", end="2024-12-20", **args)
+    monkeypatch.undo()
+    later = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.warns(UserWarning, match="indicators Allocation"):
+        later.update_csv(path, "operational", end="2024-12-31", **args)
+    assert counts(path, "indicator") == {"Physical Flow": YEAR}
+
+
+def test_late_point_in_a_file_older_than_the_service(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that a point reported again after its last gas days were archived is caught up from there."""
+    path = tmp_path / "flows.csv"
+    full = fake.tables["daily"]
+    until(fake, "daily", "pointKey", {"ITP-90002": "2024-02-29"})
+    client.update_csv(path, "operational", start="2024", **FLOW)
+    fake.tables["daily"] = full
+    monkeypatch.undo()
+    later = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.warns(UserWarning, match="from 2024-02-29 to 2024-03-31"):
+        later.update_csv(path, "operational", **FLOW)
+    assert counts(path, "point_key") == {"ITP-90001": YEAR, "ITP-90002": 60 + 275}
+
+
+def test_archived_start(fake: FakeEntsog, tmp_path: Path) -> None:
+    """This function checks that a start the service no longer has is an error that says to give a later one."""
+    client = session_client(ArchiveSession(fake, "2024-04-01"))
+    with pytest.raises(RuntimeError, match=r"archived.*give a later start"):
+        client.physical_flows("2024", "2024", ONE)
+    path = tmp_path / "flows.csv"
+    client.update_csv(path, "operational", start="2024-04", **FLOW)
+    written = path.read_bytes()
+    with pytest.raises(RuntimeError, match="give a later start"):
+        client.update_csv(path, "operational", start="2024", **FLOW)
+    # Nothing at all is left of the window: there is nothing to go on with.
+    client = session_client(ArchiveSession(fake, "2025-01-01"))
+    with pytest.raises(RuntimeError, match="give a later start"):
+        client.update_csv(path, "operational", **FLOW)
+    assert path.read_bytes() == written
+
+
+# --------------------------------------------------------------------------- #
+# Capacities published ahead
+# --------------------------------------------------------------------------- #
+def test_future_end_keeps_the_present_fresh(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that the look-back counts from today when the file reaches into the future."""
+    today = pd.Timestamp.today().normalize()
+
+    def day(offset: int) -> str:
+        return f"{today + pd.Timedelta(days=offset):%Y-%m-%d}"
+
+    def serve(flow: int, capacity: int) -> None:
+        fake.tables["daily"] = [
+            *(
+                record(day(n), day(n + 1), flow, indicator="Physical Flow")
+                for n in range(-60, -2)
+            ),
+            booked(day(-60), day(20), 5),
+            booked(day(20), day(40), capacity),
+            booked(day(40), day(400), 5),
+        ]
+
+    path = tmp_path / "point.csv"
+    args: dict[str, Any] = {"indicators": ["Physical Flow", "Firm Booked"]}
+    serve(100, 6)
+    client.update_csv(path, "operational", start=day(-60), end=day(300), **args)
+    serve(101, 7)
+    client.update_csv(path, "operational", end=day(300), **args)
+    assert counts(path, "value") == {"5.0": 361 - 20, "101.0": 58, "7.0": 20}
+    # An update without an end, up to today, works on such a file too.
+    serve(102, 8)
+    client.update_csv(path, "operational", **args)
+    assert counts(path, "value") == {"5.0": 361 - 20, "102.0": 58, "7.0": 20}
+
+
+def test_look_back_stops_at_the_first_date(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that a second, identical update adds no rows from before the file begins."""
+    path = tmp_path / "flows.csv"
+    client.update_csv(path, "operational", start="2024-12-10", **FLOW)
+    written = path.read_bytes()
+    assert client.update_csv(path, "operational", **FLOW).empty
+    assert path.read_bytes() == written
+    assert fake.data_calls()[-1]["from"] == "2024-12-10"
+    # An earlier start still goes further back.
+    client.update_csv(path, "operational", start="2024-12-01", **FLOW)
+    assert pd.read_csv(path)["date"].min() == "2024-12-01"
+
+
+def test_file_of_future_days_only(
+    client: EntsogClient, fake: FakeEntsog, tmp_path: Path
+) -> None:
+    """This function checks that an update without an end works on a file that begins after today."""
+    today = pd.Timestamp.today().normalize()
+    ahead = [f"{today + pd.Timedelta(days=n):%Y-%m-%d}" for n in (10, 20)]
+    fake.tables["daily"] = [booked("2024-01-01", ahead[1], 5)]
+    path = tmp_path / "capacity.csv"
+    args: dict[str, Any] = {"indicators": "Firm Booked"}
+    client.update_csv(path, "operational", start=ahead[0], end=ahead[0], **args)
+    delta = client.update_csv(path, "operational", **args)
+    assert delta["date"].tolist() == [today]
+
+
+# --------------------------------------------------------------------------- #
+# Hourly and daily files
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("stored", "asked"),
+    [
+        ({"period_type": "hour"}, {}),
+        ({"period_type": "hour"}, {"period_type": "day", "start": "2024-01-02"}),
+        ({}, {"period_type": "hour"}),
+    ],
+)
+def test_file_of_the_other_period_type(
+    client: EntsogClient,
+    fake: FakeEntsog,
+    tmp_path: Path,
+    stored: dict[str, Any],
+    asked: dict[str, Any],
+) -> None:
+    """This function checks that hours and days are not mixed in one file, before any request."""
+    path = tmp_path / "flows.csv"
+    hours = pd.date_range("2024-01-01 06:00", periods=72, freq="h", tz="CET")
+    fake.tables["hourly"] = [
+        {
+            **fake.tables["daily"][0],
+            "id": str(hour),
+            "periodType": "hour",
+            "periodFrom": hour.isoformat(),
+            "periodTo": (hour + pd.Timedelta(hours=1)).isoformat(),
+            "unit": "kWh/h",
+        }
+        for hour in hours
+    ]
+    args: dict[str, Any] = {
+        "indicators": "Physical Flow",
+        "point_directions": ONE,
+        "end": "2024-01-03",
+    }
+    client.update_csv(path, "operational", start="2024", **args, **stored)
+    written = path.read_bytes()
+    fake.calls.clear()
+    kind = stored.get("period_type", "day")
+    with pytest.raises(SchemaChangeError, match=f"period_type='{kind}'"):
+        client.update_csv(path, "operational", **args, **asked)
+    assert not fake.calls
+    assert path.read_bytes() == written
+    assert client.update_csv(path, "operational", **args, **stored).empty

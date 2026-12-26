@@ -90,7 +90,7 @@ pirineos = client.interconnections(from_zone="ES", to_zone="FR")
 
 # Point data; dates are inclusive gas days or periods (2024, 2024-Q2, 2024-06, a day)
 flows = client.physical_flows(
-    "2022", "2024", point_directions=pirineos["from_point_direction"]
+    "2023", "2024", point_directions=pirineos["from_point_direction"]
 )
 hourly = client.physical_flows(
     "2024-01", "2024-01", "ES-TSO-0006ITP-00304exit", period_type="hour"
@@ -124,7 +124,7 @@ client.update_csv(
     "operational",
     indicators="Physical Flow",
     point_directions="ES-TSO-0006ITP-00304exit",
-    start="2015",
+    start="2023",
 )
 ```
 
@@ -172,6 +172,13 @@ ENTSOG stops any query after 60 seconds and recommends `point_directions`
 (`ES-TSO-0006ITP-00304exit`: operator, point and direction) over a bare
 point key.
 
+Capacities come as records that hold for days, months or years. The default
+frame keeps one row per record, which holds from `gas_day` up to `period_to`; a
+capacity already in force on `start` has an earlier `gas_day`. `tidy=True` gives
+one row for every gas day from `start` to `end`, which is what you want for a
+daily series. Capacities are published ahead: give an `end` in the future to get
+those.
+
 ### Zone data
 
 `aggregated_data(start, end, zones, countries, operators, direction, adjacent_systems, indicators)`
@@ -196,6 +203,15 @@ commas).
 The platform publishes gas days, which run from 06:00 to 06:00 Central
 European (summer) time. `start` and `end` name gas days, both inclusive;
 `end="2024"` runs through gas day 2024-12-31, and no `end` means today.
+
+A daily record is dated by the day the operator wrote, also when its gas day
+starts at another hour: Romania and Finland report 05:00 for part of the data,
+France 07:00 or 08:00. Version 0.3.0 and earlier dated the days that start at
+05:00 one day early; the changelog says how to correct a stored file.
+
+ENTSOG archives old gas days and serves about the last five years: on 26
+December 2026, 1 January 2021 was still there and 31 December 2020 was not. An
+earlier `start` is an error (HTTP 404) that says so.
 
 The default frames carry `gas_day` (a date) plus `period_from` and
 `period_to` as UTC timestamps. In the tidy shape `date` is the gas day for
@@ -244,10 +260,12 @@ by these wrappers:
 | `value` | float; records without a value are dropped |
 | `unit` | `kWh/d`, `kWh/h`, `kWh/Nm3`, ... |
 
-Rows are sorted by the dimensions, then `date`. The default output keeps every
+Rows are sorted by the dimensions, then `date`. A record that holds for several
+gas days, such as a capacity, gives a row for each. The default output keeps every
 field of the API, in snake_case, typed, including records without a value
 (exemptions, and stray one-hour records the platform files among daily
-data).
+data). The yes/no fields `is_cmp_relevant`, `is_cam_relevant` and `is_archived`
+are nullable booleans, missing for exemptions.
 
 ### Polars
 
@@ -258,16 +276,29 @@ point- and zone-data methods returns a `polars.DataFrame`, with or without
 ### Incremental updates
 
 `update_csv(path, dataset, ...)` keeps a tidy CSV of `operational` or
-`aggregated` data. The first run writes the full extract from `start`; later
-runs re-fetch from `lookback_days` (90 by default) before the last stored date,
-since operators revise provisional values, upsert on `date` and the keys
-(indicator, point, operator and direction; for zone data, zone, operator,
-direction and adjacent system), and leave the file untouched when nothing
-changed. It returns only the new/revised rows. The update is wrapkit's
-`update_frame`: keep the dataset and options the same on every run, since a
-file with other columns raises `wrapkit.incremental.SchemaChangeError`.
+`aggregated` data. The first run writes the full extract from `start`. Operators
+revise provisional values, so later runs re-fetch from `lookback_days` (90 by
+default) before the last stored date (before today, if the file holds capacities
+published ahead), though never from before the file's first date. They upsert on
+`date` and the keys (indicator, point, operator and direction; for zone data,
+zone, operator, direction and adjacent system), and leave the file untouched when
+nothing changed. `update_csv` returns only the new/revised rows. The update is
+wrapkit's `update_frame`: keep the dataset and `period_type` the same on every
+run, since a file of the other dataset or period type raises
+`wrapkit.incremental.SchemaChangeError`.
 `new_observations(existing, dataset, ...)` returns that delta for a DataFrame
 or CSV path without writing anything.
+
+A file with capacities written by version 0.3.0 or earlier holds each value on
+the first gas day of its period only. It raises the same error, and the message
+gives the `lookback_days` that completes it, from the first row in the file. If
+the file was begun with an earlier `start`, give that `start` instead. When ENTSOG
+has archived the file's first gas days it cannot be completed: write a new extract
+to another file.
+
+An update overwrites and adds rows but never deletes one. A value that ENTSOG
+withdraws without a replacement, such as a booking that is cut short, stays in the
+file. To drop such rows, write a new extract to another file.
 
 Selections can grow. A value of `indicators`, `point_directions`, `points`,
 `zones`, `operators`, `direction` or `adjacent_systems` that the file does not
@@ -281,18 +312,23 @@ stored and a `UserWarning` says how to add the earlier ones, by running
 with a larger `--lookback-days`). A `start` you give is used as it is.
 
 Late reports are caught up. The window counts from the last date in the whole
-file; a stored series that ends before it, such as a point whose operator
-reports months after the others, is read again from its own last date, in
-separate requests narrowed to the late series. This holds for a year: a series
-whose last row is more than 366 days before the window, such as a closed point,
-counts as ended and is not asked for, and the log names it. If new rows of it
-turn up in the window, it is read again from its last date, so it has no gap. To
-ask for it anyway, run `update_csv` once with a `start` before its last date (on
-the command line, with a larger `--lookback-days`). Do the same for a gap that
-is already in the middle of a stored series, which cannot be seen.
+file, or from today if that is earlier; a stored series that ends before it,
+such as a point whose operator reports months after the others, is read again
+from its own last date, in separate requests narrowed to the late series. This
+holds for a year: a series whose last row is more than 366 days before the
+window, such as a closed point, counts as ended and is not asked for, and the
+log names it. If new rows of it turn up in the window, it is read again from its
+last date, so it has no gap. To ask for it anyway, run `update_csv` once with a
+`start` before its last date (on the command line, with a larger
+`--lookback-days`). Do the same for a gap that is already in the middle of a
+stored series, which cannot be seen.
+
+Gas days that ENTSOG has archived stay in a stored file, but cannot be fetched
+for a series added later. The update takes what is still served and a
+`UserWarning` names the gas days left out.
 
 ```python
-client.update_csv("spain.csv", "aggregated", zones="ES", start="2020")
+client.update_csv("spain.csv", "aggregated", zones="ES", start="2023")
 delta = client.new_observations(
     "pirineos.csv",
     "operational",
@@ -321,7 +357,7 @@ uv run pyentsog-client operational-data "Nomination;Renomination" 2024-06 --oper
 uv run pyentsog-client aggregated-data --start 2024 --zones ES --direction exit --tidy
 
 uv run pyentsog-client query interruptions --params "from=2024-01-01&to=2024-01-31&operatorKey=ES-TSO-0006"
-uv run pyentsog-client update-csv pirineos.csv operational --indicators "Physical Flow" --point-directions ES-TSO-0006ITP-00304exit --start 2015
+uv run pyentsog-client update-csv pirineos.csv operational --indicators "Physical Flow" --point-directions ES-TSO-0006ITP-00304exit --start 2023
 ```
 
 Arguments that take several values separate them with `;` or `,`. Printed
@@ -350,7 +386,7 @@ On the command line, two flags work with any command (before or after it):
 uv run pyentsog-client physical-flows --start 2024 --points ITP-00304 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run pyentsog-client update-csv spain.csv aggregated --zones ES --start 2020 --log-file entsog.log
+uv run pyentsog-client update-csv spain.csv aggregated --zones ES --start 2023 --log-file entsog.log
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the

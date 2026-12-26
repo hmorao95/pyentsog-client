@@ -32,7 +32,8 @@ Layout:
   - `parsing.py`: field-name casing, filter values, gas days and month
     chunks, rows and page sizes of an answer.
   - `incremental.py`: what a stored CSV holds against what `update_csv` is
-    asked for, so added filter values get their history.
+    asked for, so added filter values get their history and a file that would
+    end up mixed is refused.
   - `frames.py`: the reference-list columns, `pointDirection` keys, the
     typed time-series frame and its tidy shape.
 - `tests/`: network-mocked pytest suite: one `test_<module>.py` per module,
@@ -127,11 +128,24 @@ versions in `uv.lock` if it moved them past those.
   CET). `_series` sends one day more for hourly data and cuts rows outside
   the asked gas days. The `timezone` parameter is not sent (only `WET` works
   reliably; `UTC` is ignored).
+- Daily queries return every record in force on the asked days. Capacities hold
+  for up to decades and still say `periodType` `day`; `_to_tidy` repeats them
+  for each asked gas day, the default frame keeps one row per record. The
+  parameter `periodize=1` would make ENTSOG send every day of the whole period.
+- Not every operator starts its gas day at 06:00: Romania and Finland are at
+  05:00 in parts of 2021 to 2023 and of 2025, on days that differ from point to
+  point, France at 07:00 or 08:00, and a few records start at midnight.
+  `_gas_day` keeps the date written in `periodFrom`; only a single day that
+  starts at midnight counts to the day before, as in the record's `id`.
 - Heavy queries get an HTML "500 Internal Server Error" page asking for
   narrower queries (under 5 seconds, `pointDirection`, short ranges, no
   concurrency). 500 is not in the retry statuses on purpose.
 - Parameter values are case-sensitive (`Firm Booked` works, `Firm booked`
   does not); `_indicator` fixes the case of known indicators.
+- Gas days older than about five years are archived: a request that starts among
+  them gets a 404 with "archived on a rolling basis" (`_ArchivedError`). On 26
+  December 2026, 1 January 2021 was still served and 31 December 2020 refused,
+  which fits a cut by calendar year; the exact rule is unknown.
 - Unknown endpoints answer 400 JSON (`title`, `detail`); unknown parameters
   are treated as filters on a missing field and return nothing.
 
