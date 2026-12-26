@@ -177,6 +177,37 @@ def test_zone_gas_day_that_starts_early(client: EntsogClient, fake: FakeEntsog) 
     assert tidy["date"].tolist() == [pd.Timestamp("2021-12-15")]
 
 
+@pytest.mark.parametrize("ends", [6, 7])
+def test_gas_day_that_starts_late(
+    client: EntsogClient, fake: FakeEntsog, ends: int
+) -> None:
+    """This function checks one gas day from 07:00 summer time, which ends at 06:00 or 07:00, among days from 06:00."""
+    days = pd.date_range("2024-10-14", "2024-10-22")
+    late = pd.Timestamp("2024-10-18")
+    six, day = pd.Timedelta(hours=6), pd.Timedelta(days=1)
+    fake.tables["daily"] = [
+        record(
+            date + (pd.Timedelta(hours=7) if date == late else six),
+            date + day + (pd.Timedelta(hours=ends) if date == late else six),
+            number,
+            indicator="Physical Flow",
+            operatorKey="RO-TSO-9001",
+        )
+        for number, date in enumerate(days)
+    ]
+    assert fake.tables["daily"][4]["periodFrom"] == "2024-10-18T07:00:00+02:00"
+    tidy = client.physical_flows("2024-10-14", "2024-10-22", tidy=True)
+    assert tidy["date"].tolist() == days.tolist()
+    assert tidy["value"].tolist() == list(range(len(days)))
+    frame = client.physical_flows("2024-10-14", "2024-10-22")
+    assert frame["gas_day"].tolist() == days.tolist()
+    # Asked for alone, the late day and both neighbours are one row each.
+    for number in (3, 4, 5):
+        alone = client.physical_flows(days[number], days[number], tidy=True)
+        assert alone["date"].tolist() == [days[number]]
+        assert alone["value"].tolist() == [number]
+
+
 def test_day_that_starts_at_midnight(client: EntsogClient, fake: FakeEntsog) -> None:
     """This function checks that a day from midnight belongs to the gas day under way, as the platform files it."""
     fake.tables["daily"] = [
